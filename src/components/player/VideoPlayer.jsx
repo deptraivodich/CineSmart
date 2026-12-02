@@ -31,8 +31,22 @@ const VideoPlayer = forwardRef(({
   const hlsInstanceRef = useRef(null);
   const epActionsRef = useRef({ hasPrevEpisode, hasNextEpisode, onPrevEpisode, onNextEpisode });
 
+  const syncEpisodeControlState = (controlName, enabled) => {
+    const controlEl = artInstanceRef.current?.controls?.[controlName];
+    const btn = controlEl?.querySelector('button');
+    if (!btn) return;
+    btn.classList.toggle('text-white', enabled);
+    btn.classList.toggle('hover:text-[#e50914]', enabled);
+    btn.classList.toggle('cursor-pointer', enabled);
+    btn.classList.toggle('text-white/35', !enabled);
+    btn.classList.toggle('cursor-not-allowed', !enabled);
+    btn.setAttribute('aria-disabled', String(!enabled));
+  };
+
   useEffect(() => {
     epActionsRef.current = { hasPrevEpisode, hasNextEpisode, onPrevEpisode, onNextEpisode };
+    syncEpisodeControlState('prev-episode', hasPrevEpisode);
+    syncEpisodeControlState('next-episode', hasNextEpisode);
   }, [hasPrevEpisode, hasNextEpisode, onPrevEpisode, onNextEpisode]);
 
   // Expose imperative handle methods for parent components
@@ -144,13 +158,14 @@ const VideoPlayer = forwardRef(({
           position: 'right',
           index: 1,
           html: `
-            <button class="art-icon flex items-center justify-center transition-colors ${hasPrevEpisode ? 'text-white hover:text-[#e50914]' : 'text-white/35 cursor-not-allowed'}" title="Lùi lại tập trước">
+            <button type="button" aria-disabled="${!hasPrevEpisode}" class="art-icon flex items-center justify-center transition-colors ${hasPrevEpisode ? 'text-white hover:text-[#e50914] cursor-pointer' : 'text-white/35 cursor-not-allowed'}" title="Lùi lại tập trước">
               <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
                 <path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/>
               </svg>
             </button>
           `,
-          click: function () {
+          click: function (_controls, event) {
+            event?.stopPropagation?.();
             if (epActionsRef.current.hasPrevEpisode && epActionsRef.current.onPrevEpisode) {
               epActionsRef.current.onPrevEpisode();
             }
@@ -161,13 +176,14 @@ const VideoPlayer = forwardRef(({
           position: 'right',
           index: 2,
           html: `
-            <button class="art-icon flex items-center justify-center transition-colors ${hasNextEpisode ? 'text-white hover:text-[#e50914]' : 'text-white/35 cursor-not-allowed'}" title="Qua tập tiếp theo">
+            <button type="button" aria-disabled="${!hasNextEpisode}" class="art-icon flex items-center justify-center transition-colors ${hasNextEpisode ? 'text-white hover:text-[#e50914] cursor-pointer' : 'text-white/35 cursor-not-allowed'}" title="Qua tập tiếp theo">
               <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
                 <path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/>
               </svg>
             </button>
           `,
-          click: function () {
+          click: function (_controls, event) {
+            event?.stopPropagation?.();
             if (epActionsRef.current.hasNextEpisode && epActionsRef.current.onNextEpisode) {
               epActionsRef.current.onNextEpisode();
             }

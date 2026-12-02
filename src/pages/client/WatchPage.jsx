@@ -13,7 +13,7 @@ import {
   getMovieHistory,
   formatDurationToMinutesSeconds 
 } from '../../services/historyService';
-import { formatVietnameseSentenceCase, extractCleanEpisodeNumber, formatEpisodeTitle, deduplicateEpisodes } from '../../utils/textUtils';
+import { formatVietnameseSentenceCase, extractCleanEpisodeNumber, formatEpisodeTitle, deduplicateEpisodes, resolveEpisodeNavigation } from '../../utils/textUtils';
 import { isFeatureMovie, getRelatedMovies } from '../../utils/movieFormat.js';
 import { generateSlug } from '../../utils/slugUtils';
 import { trackEvent } from '../../services/telemetryService';
@@ -119,25 +119,18 @@ const WatchPage = () => {
     : [{ name: '1', url: currentMovie?.m3u8Url || 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' }];
   const episodes = deduplicateEpisodes(rawEpisodes);
 
-  const cleanEpState = extractCleanEpisodeNumber(activeEpisodeState || '1', '1');
-  const activeEpisodeObj = episodes.find(ep => {
-    const epCleanNum = extractCleanEpisodeNumber(ep.name || ep.number);
-    return epCleanNum === cleanEpState || String(ep.name) === String(activeEpisodeState);
-  }) || episodes[0];
+  const {
+    activeIndex: activeEpIndex,
+    activeEpisode: activeEpisodeObj,
+    prevEpisode: prevEpisodeObj,
+    nextEpisode: nextEpisodeObj,
+    currentEpisodeNumber: currentEpName,
+  } = resolveEpisodeNavigation(episodes, activeEpisodeState);
+
   const activeStreamUrl = activeEpisodeObj?.url || activeEpisodeObj?.m3u8Url || currentMovie?.m3u8Url || 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8';
-  const currentEpName = extractCleanEpisodeNumber(activeEpisodeObj?.name || activeEpisodeObj?.number || cleanEpState, '1');
   const formattedTitle = formatVietnameseSentenceCase(currentMovie?.title || 'Phim mới');
-  const isMovie = isFeatureMovie(currentMovie);
+  const isMovie = episodes.length <= 1 && isFeatureMovie(currentMovie);
   const episodeLabel = isMovie ? 'Full' : formatEpisodeTitle(currentEpName);
-
-  const activeEpIndex = episodes.findIndex(ep => {
-    const epNameStr = String(ep.name || ep.number || '');
-    const cleanEpName = epNameStr.replace(/^tap-?/i, '');
-    return epNameStr === String(currentEpName) || cleanEpName === String(currentEpName).replace(/^tap-?/i, '');
-  });
-
-  const prevEpisodeObj = activeEpIndex > 0 ? episodes[activeEpIndex - 1] : null;
-  const nextEpisodeObj = activeEpIndex >= 0 && activeEpIndex < episodes.length - 1 ? episodes[activeEpIndex + 1] : null;
   const relatedMovies = useMemo(
     () => getRelatedMovies(allMovies, currentMovie, 10),
     [allMovies, currentMovie]

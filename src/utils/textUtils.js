@@ -115,3 +115,40 @@ export const deduplicateEpisodes = (episodesList) => {
   return result;
 };
 
+/**
+ * Resolves the active episode index, active episode object, and adjacent
+ * previous/next episodes consistently across varied episode name formats
+ * (e.g. "Tập 01", "01", "1", "Full").
+ */
+export const resolveEpisodeNavigation = (episodesList, activeEpisodeState) => {
+  const episodes = Array.isArray(episodesList) ? episodesList : [];
+  const cleanEpState = extractCleanEpisodeNumber(activeEpisodeState || '1', '1');
+
+  const foundIndex = episodes.findIndex((ep) => {
+    if (!ep) return false;
+    const rawName = ep.name ?? ep.number;
+    const epCleanNum = ep.cleanNumber || extractCleanEpisodeNumber(rawName, '');
+    return (
+      epCleanNum === cleanEpState ||
+      (rawName !== undefined && rawName !== null && String(rawName) === String(activeEpisodeState ?? ''))
+    );
+  });
+
+  const activeIndex = foundIndex >= 0 ? foundIndex : (episodes.length > 0 ? 0 : -1);
+  const activeEpisode = activeIndex >= 0 ? episodes[activeIndex] : null;
+  const prevEpisode = activeIndex > 0 ? episodes[activeIndex - 1] : null;
+  const nextEpisode = activeIndex >= 0 && activeIndex < episodes.length - 1 ? episodes[activeIndex + 1] : null;
+  const currentEpisodeNumber = extractCleanEpisodeNumber(
+    activeEpisode?.name ?? activeEpisode?.number ?? cleanEpState,
+    '1'
+  );
+
+  return {
+    activeIndex,
+    activeEpisode,
+    prevEpisode,
+    nextEpisode,
+    currentEpisodeNumber,
+  };
+};
+
