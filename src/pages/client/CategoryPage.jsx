@@ -48,6 +48,19 @@ const CategoryPage = () => {
   const [hoveredModalGenre, setHoveredModalGenre] = useState('Action');
   const [seasonDropdownOpen, setSeasonDropdownOpen] = useState(false);
 
+  // Pressing Enter while the genre filter modal is open applies the selection
+  useEffect(() => {
+    if (!isFilterModalOpen) return;
+    const handleKeyDown = (e) => {
+      if (e.key !== 'Enter' || e.ctrlKey || e.metaKey || e.altKey) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setIsFilterModalOpen(false);
+    };
+    window.addEventListener('keydown', handleKeyDown, { capture: true });
+    return () => window.removeEventListener('keydown', handleKeyDown, { capture: true });
+  }, [isFilterModalOpen]);
+
   const selectSeasonParam = (season, year) => {
     const currentParams = Object.fromEntries(searchParams.entries());
     currentParams.season = season;

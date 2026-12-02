@@ -618,3 +618,60 @@ export const MAL_GENRE_DESCRIPTIONS = {
 export function getGenreDescription(genre) {
   return MAL_GENRE_DESCRIPTIONS[genre] || '';
 }
+
+/**
+ * Resolves the next genre to scroll/jump to when a user presses a letter/digit
+ * key inside the genre picker. Supports single-letter jump, multi-character
+ * type-ahead within 700ms, and repeated single-letter cycling.
+ */
+export function findGenreJumpTarget(genres, key, prevState = {}, now = Date.now()) {
+  if (!Array.isArray(genres) || genres.length === 0) return null;
+  const normalizedChar = String(key || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  if (!/^[a-z0-9]$/.test(normalizedChar)) return null;
+
+  const lastQuery = typeof prevState.query === 'string' ? prevState.query : '';
+  const lastTime = typeof prevState.lastTime === 'number' ? prevState.lastTime : 0;
+  const lastIndex = typeof prevState.lastIndex === 'number' ? prevState.lastIndex : -1;
+  const isRapidFollowUp = now - lastTime < 700 && lastQuery.length > 0;
+
+  if (isRapidFollowUp) {
+    const combinedQuery = lastQuery + normalizedChar;
+    const prefixIdx = genres.findIndex((g) => String(g).toLowerCase().startsWith(combinedQuery));
+    if (prefixIdx >= 0) {
+      return {
+        genre: genres[prefixIdx],
+        index: prefixIdx,
+        nextState: { query: combinedQuery, lastTime: now, lastIndex: prefixIdx },
+      };
+    }
+  }
+
+  if (lastQuery === normalizedChar && lastIndex >= 0) {
+    const nextAfterIdx = genres.findIndex(
+      (g, idx) => idx > lastIndex && String(g).toLowerCase().startsWith(normalizedChar)
+    );
+    const cycledIdx =
+      nextAfterIdx >= 0
+        ? nextAfterIdx
+        : genres.findIndex((g) => String(g).toLowerCase().startsWith(normalizedChar));
+    if (cycledIdx >= 0) {
+      return {
+        genre: genres[cycledIdx],
+        index: cycledIdx,
+        nextState: { query: normalizedChar, lastTime: now, lastIndex: cycledIdx },
+      };
+    }
+  }
+
+  const freshIdx = genres.findIndex((g) => String(g).toLowerCase().startsWith(normalizedChar));
+  if (freshIdx < 0) return null;
+
+  return {
+    genre: genres[freshIdx],
+    index: freshIdx,
+    nextState: { query: normalizedChar, lastTime: now, lastIndex: freshIdx },
+  };
+}

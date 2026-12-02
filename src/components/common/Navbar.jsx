@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import TrollLogoutModal from '../ui/TrollLogoutModal';
@@ -6,7 +6,7 @@ import Secret210Modal from '../ui/Secret210Modal';
 import dragonLogo from '../../assets/dragon-logo.png';
 import meoDenLogo from '../../assets/meo_den.png';
 
-import { MAL_GENRES, getGenreDescription } from '../../utils/malGenres';
+import { MAL_GENRES, getGenreDescription, findGenreJumpTarget } from '../../utils/malGenres';
 
 // Official MyAnimeList Anime Genres, Explicit Genres, Themes & Demographics (Sorted A-Z)
 export const ANIME_GENRES = MAL_GENRES;
@@ -28,6 +28,13 @@ const Navbar = () => {
   const [selectedGenres, setSelectedGenres] = useState([]);
   const [drawerSection, setDrawerSection] = useState(null); // null | 'genres' | 'season'
   const [activeDescGenre, setActiveDescGenre] = useState('Action');
+  const [jumpedGenre, setJumpedGenre] = useState(null);
+  const genrePanelRef = useRef(null);
+  const genreGridRef = useRef(null);
+  const genreButtonRefs = useRef({});
+  const genreJumpStateRef = useRef({ query: '', lastTime: 0, lastIndex: -1 });
+  const jumpedTimerRef = useRef(null);
+  const filterSubmitRef = useRef(null);
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -66,6 +73,87 @@ const Navbar = () => {
     }
     setMenuOpen(false);
   };
+  filterSubmitRef.current = handleFilterSubmit;
+
+  // Keyboard support inside Genre Picker:
+  // - Enter submits the "Lọc Phim" action (even while a genre button is focused)
+  // - Letter keys (e.g. "l") scroll directly to the matching genre starting with that letter
+  useEffect(() => {
+    if (!menuOpen || drawerSection !== 'genres') {
+      genreJumpStateRef.current = { query: '', lastTime: 0, lastIndex: -1 };
+      setJumpedGenre(null);
+      if (jumpedTimerRef.current) {
+        clearTimeout(jumpedTimerRef.current);
+        jumpedTimerRef.current = null;
+      }
+      return;
+    }
+
+    const handleKeyDown = (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      const activeEl = document.activeElement;
+      const tag = activeEl?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || activeEl?.isContentEditable) {
+        return;
+      }
+
+      if (e.key === 'Enter') {
+        const isOutsideGenrePanel =
+          activeEl &&
+          activeEl !== document.body &&
+          genrePanelRef.current &&
+          !genrePanelRef.current.contains(activeEl) &&
+          (tag === 'A' || tag === 'BUTTON') &&
+          !activeEl.dataset.genreToggle;
+        if (isOutsideGenrePanel) return;
+
+        e.preventDefault();
+        e.stopPropagation();
+        filterSubmitRef.current?.();
+        return;
+      }
+
+      if (e.key && e.key.length === 1) {
+        const match = findGenreJumpTarget(ANIME_GENRES, e.key, genreJumpStateRef.current);
+        if (!match) return;
+
+        e.preventDefault();
+        genreJumpStateRef.current = match.nextState;
+        setActiveDescGenre(match.genre);
+        setJumpedGenre(match.genre);
+
+        if (jumpedTimerRef.current) {
+          clearTimeout(jumpedTimerRef.current);
+        }
+        jumpedTimerRef.current = setTimeout(() => {
+          setJumpedGenre(null);
+        }, 1600);
+
+        const container = genreGridRef.current;
+        const targetBtn = genreButtonRefs.current[match.genre];
+        if (container && targetBtn) {
+          const containerRect = container.getBoundingClientRect();
+          const targetRect = targetBtn.getBoundingClientRect();
+          const targetTop = container.scrollTop + (targetRect.top - containerRect.top);
+          container.scrollTo({
+            top: Math.max(0, targetTop - 8),
+            behavior: 'smooth',
+          });
+          targetBtn.focus({ preventScroll: true });
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown, { capture: true });
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown, { capture: true });
+      if (jumpedTimerRef.current) {
+        clearTimeout(jumpedTimerRef.current);
+        jumpedTimerRef.current = null;
+      }
+    };
+  }, [menuOpen, drawerSection]);
 
   // Handle Search Submission (Navigates to /the-loai with search parameter)
   const handleSearchSubmit = (e) => {
@@ -247,6 +335,7 @@ const Navbar = () => {
                 <div className="grid grid-cols-2 gap-2.5 text-sm font-bold">
                   <button
                     type="button"
+                    data-genre-toggle="true"
                     onClick={() => setDrawerSection(drawerSection === 'genres' ? null : 'genres')}
                     className={`flex items-center justify-between px-3 py-2.5 rounded-xl transition-all cursor-pointer ${
                       drawerSection === 'genres'
@@ -298,7 +387,7 @@ const Navbar = () => {
 
                 {/* Expandable Multi-Select Genres Grid + Short Description */}
                 {drawerSection === 'genres' && (
-                  <div className="space-y-2.5 p-3 rounded-xl bg-[#1a203d] border border-white/10">
+                  <div ref={genrePanelRef} className="space-y-2.5 p-3 rounded-xl bg-[#1a203d] border border-white/10">
                     <div className="flex items-center justify-between font-extrabold text-xs text-amber-300">
                       <span>Đã chọn: {selectedGenres.length}</span>
                       <div className="flex items-center space-x-2 text-[10px]">
@@ -317,19 +406,31 @@ const Navbar = () => {
                       💡 <strong>{activeDescGenre}:</strong> {getGenreDescription(activeDescGenre)}
                     </p>
 
-                    <div className="grid grid-cols-3 gap-1.5 max-h-52 overflow-y-auto custom-scrollbar pr-1">
+                    <div
+                      ref={genreGridRef}
+                      className="relative grid grid-cols-3 gap-1.5 max-h-52 overflow-y-auto custom-scrollbar pr-1"
+                    >
                       {ANIME_GENRES.map((genre, idx) => {
                         const isSelected = selectedGenres.includes(genre);
+                        const isJumped = jumpedGenre === genre;
                         return (
                           <button
                             type="button"
                             key={idx}
+                            ref={(el) => {
+                              if (el) genreButtonRefs.current[genre] = el;
+                              else delete genreButtonRefs.current[genre];
+                            }}
                             onMouseEnter={() => setActiveDescGenre(genre)}
-                            onClick={() => { setActiveDescGenre(genre); toggleGenre(genre); }}
+                            onClick={() => {
+                              setActiveDescGenre(genre);
+                              setJumpedGenre(null);
+                              toggleGenre(genre);
+                            }}
                             className={`px-2 py-2 rounded-lg border text-center truncate transition-all text-[11px] cursor-pointer ${isSelected
                                 ? 'bg-amber-400 text-black border-amber-400 font-black shadow-[0_0_10px_rgba(245,158,11,0.5)] scale-[1.02]'
                                 : 'bg-[#23294a] text-gray-200 border-white/10 hover:bg-white/10 hover:text-white font-medium'
-                              }`}
+                              } ${isJumped ? 'ring-2 ring-cyan-400 ring-offset-1 ring-offset-[#1a203d]' : ''}`}
                             title={`${genre}: ${getGenreDescription(genre)}`}
                           >
                             {isSelected ? `✓ ${genre}` : genre}
@@ -337,6 +438,11 @@ const Navbar = () => {
                         );
                       })}
                     </div>
+
+                    <p className="text-[10px] text-gray-400 flex items-center justify-between px-0.5">
+                      <span>⌨️ Nhấn chữ cái (vd: L) để cuộn nhanh</span>
+                      <span>Enter: Lọc phim</span>
+                    </p>
 
                     <button
                       type="button"
