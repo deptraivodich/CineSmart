@@ -4,7 +4,6 @@ import VideoPlayer from '../../components/player/VideoPlayer';
 import MovieComments from '../../components/ui/MovieComments';
 import EpisodeSelector from '../../components/ui/EpisodeSelector';
 import RelatedMoviesSidebar from '../../components/ui/RelatedMoviesSidebar';
-import Navbar from '../../components/common/Navbar';
 import { getMovies } from '../../services/movieService';
 import { useAuth } from '../../contexts/AuthContext';
 import { 
@@ -23,35 +22,35 @@ const WatchPage = () => {
   const { slug, episode, id } = useParams();
   const targetSlug = slug || id;
   const navigate = useNavigate();
-  const { currentUser } = useAuth();
+  const { currentUser, loading: authLoading } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const rawEpisode = episode || searchParams.get('ep') || '1';
   const episodeParam = extractCleanEpisodeNumber(rawEpisode, '1');
+  const activeServerName = searchParams.get('server') || '';
+  const shouldResume = searchParams.get('resume') === '1';
+  const username = currentUser?.username;
+  const historyOwner = authLoading ? undefined : username || null;
   
   const playerRef = useRef(null);
   const lastSavedTimeRef = useRef(0);
   const viewedMovieIdRef = useRef(null); // Ref track phim đã tăng view chưa trong phiên
-  const [currentMovie, setCurrentMovie] = useState(null);
+  const [loadedMovie, setLoadedMovie] = useState(null);
+  const currentMovie = loadedMovie?.slug === targetSlug ? loadedMovie.movie : null;
   const [allMovies, setAllMovies] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [activeEpisodeState, setActiveEpisodeState] = useState(episodeParam);
-  const [activeServerName, setActiveServerName] = useState(searchParams.get('server') || '');
   const [resumePrompt, setResumePrompt] = useState(null); // { savedTime: number, formattedTime: string }
   const [viewsCount, setViewsCount] = useState(0);
   const [isFavorite, setIsFavorite] = useState(false);
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    setActiveEpisodeState(episodeParam);
-  }, [episodeParam]);
-
-  useEffect(() => {
+    let active = true;
     const fetchWatchMovie = async () => {
       setIsLoading(true);
-      setCurrentMovie(null);
 
       try {
         const moviesList = await getMovies();
+        if (!active) return;
         setAllMovies(Array.isArray(moviesList) ? moviesList : []);
         const found = (moviesList || []).find(m => 
           generateSlug(m.title) === targetSlug || 
@@ -61,13 +60,13 @@ const WatchPage = () => {
 
         const activeMovie = found || (moviesList && moviesList.length > 0 ? moviesList[0] : null);
         if (activeMovie) {
-          setCurrentMovie(activeMovie);
+          setLoadedMovie({ slug: targetSlug, movie: activeMovie });
           const movieId = String(activeMovie.id);
-          const username = currentUser?.username || 'anonymous';
+          const viewer = username || 'anonymous';
 
           // Đồng bộ thống kê tương tác (Views, Likes)
-          getMovieStats(movieId, username).then(stats => {
-            if (stats) {
+          getMovieStats(movieId, viewer).then(stats => {
+            if (active && stats) {
               setViewsCount(stats.views || 0);
               setIsFavorite(stats.is_liked || false);
             }
@@ -79,7 +78,7 @@ const WatchPage = () => {
           if (viewedMovieIdRef.current !== movieId) {
             viewedMovieIdRef.current = movieId;
             recordMovieView(movieId).then(res => {
-              if (res && typeof res.views === 'number') {
+              if (active && res && typeof res.views === 'number') {
                 setViewsCount(res.views);
               }
             });
@@ -88,13 +87,14 @@ const WatchPage = () => {
       } catch (err) {
         console.error("Error loading watch movie for targetSlug:", targetSlug, err);
       } finally {
-        setIsLoading(false);
+        if (active) setIsLoading(false);
       }
     };
 
     fetchWatchMovie();
     window.scrollTo(0, 0);
-  }, [targetSlug, currentUser?.username]);
+    return () => { active = false; };
+  }, [targetSlug, username]);
 
   // Resolve servers & episodes list safely and deduplicate
   const movieServers = useMemo(() => {
@@ -125,7 +125,7 @@ const WatchPage = () => {
     prevEpisode: prevEpisodeObj,
     nextEpisode: nextEpisodeObj,
     currentEpisodeNumber: currentEpName,
-  } = resolveEpisodeNavigation(episodes, activeEpisodeState);
+  } = resolveEpisodeNavigation(episodes, episodeParam);
 
   const activeStreamUrl = activeEpisodeObj?.url || activeEpisodeObj?.m3u8Url || currentMovie?.m3u8Url || 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8';
   const formattedTitle = formatVietnameseSentenceCase(currentMovie?.title || 'Phim mới');
@@ -136,43 +136,37 @@ const WatchPage = () => {
     [allMovies, currentMovie]
   );
 
-  // Check saved progress and show resume dialog if user previously stopped mid-video
-  useEffect(() => {
-    if (currentUser?.username && id) {
-      const historyItem = getMovieHistory(currentUser.username, id);
-      if (
-        historyItem && 
-        historyItem.currentTime && 
-        historyItem.currentTime > 5 && 
-        String(historyItem.episode) === String(currentEpName)
-      ) {
-        setResumePrompt({
-          savedTime: historyItem.currentTime,
-          formattedTime: formatDurationToMinutesSeconds(historyItem.currentTime)
-        });
-      } else {
-        setResumePrompt(null);
-      }
-    }
-  }, [currentUser?.username, id, currentEpName]);
+  const movieId = currentMovie?.id;
 
-  // Initial history recording when entering watch page
   useEffect(() => {
-    if (currentUser?.username && currentMovie && currentMovie.id) {
-      recordWatchHistory(currentUser.username, currentMovie, currentEpName);
-    }
-  }, [currentUser?.username, currentMovie, currentEpName]);
+    setResumePrompt(null);
+    lastSavedTimeRef.current = 0;
+    if (isLoading || historyOwner === undefined || !movieId) return;
 
-  // Throttled playback position tracking
-  const handleTimeUpdate = useCallback((currentTime, duration) => {
-    if (!currentUser?.username || !id) return;
-    
-    // Save to DB every 2.5 seconds or when currentTime progresses noticeably
-    if (Math.abs(currentTime - lastSavedTimeRef.current) >= 2.5) {
+    const historyItem = getMovieHistory(historyOwner, movieId);
+    recordWatchHistory(historyOwner, currentMovie, currentEpName, resolvedServerName);
+    if (!historyItem || String(historyItem.episode) !== String(currentEpName)
+      || (historyItem.server && historyItem.server !== resolvedServerName)) return;
+
+    const savedTime = Number(historyItem.currentTime);
+    if (!Number.isFinite(savedTime) || savedTime <= 0) return;
+    lastSavedTimeRef.current = savedTime;
+    if (shouldResume) {
+      playerRef.current?.playFrom(savedTime);
+    } else {
+      setResumePrompt({ savedTime, formattedTime: formatDurationToMinutesSeconds(savedTime) });
+    }
+  }, [historyOwner, currentMovie, movieId, currentEpName, resolvedServerName, shouldResume, isLoading]);
+
+  const handleTimeUpdate = useCallback((currentTime, duration, flush = false) => {
+    if (historyOwner === undefined || !movieId || !Number.isFinite(currentTime) || currentTime <= 0) return;
+
+    if (Math.abs(currentTime - lastSavedTimeRef.current) >= 2.5
+      || (flush && Math.floor(currentTime) !== Math.floor(lastSavedTimeRef.current))) {
       lastSavedTimeRef.current = currentTime;
-      updateWatchPlaybackPosition(currentUser.username, id, currentEpName, currentTime, duration);
+      updateWatchPlaybackPosition(historyOwner, movieId, currentEpName, resolvedServerName, currentTime, duration);
     }
-  }, [currentUser?.username, id, currentEpName]);
+  }, [historyOwner, movieId, currentEpName, resolvedServerName]);
 
   // Telemetry Heartbeat / Events
   const handleVideoPlay = () => {
@@ -201,35 +195,28 @@ const WatchPage = () => {
       if (lastSavedTimeRef.current > 0) {
         trackEvent({
           userId: currentUser?.username || 'anonymous',
-          movieId: id,
+          movieId,
           actionType: 'pause',
           watchTime: lastSavedTimeRef.current,
           videoQuality: currentMovie?.quality || '1080p'
         });
       }
     };
-  }, [id, currentUser?.username, currentMovie]);
+  }, [movieId, currentUser?.username, currentMovie]);
 
 
   // Action: Resume from saved position
   const handleResumeWatching = () => {
-    if (resumePrompt && playerRef.current) {
-      playerRef.current.seekTo(resumePrompt.savedTime);
-      playerRef.current.play();
-    }
+    if (resumePrompt) playerRef.current?.playFrom(resumePrompt.savedTime);
     setResumePrompt(null);
   };
 
   // Action: Restart from beginning (0s)
   const handleRestartFromBeginning = () => {
     setResumePrompt(null);
-    if (currentUser?.username && id) {
-      updateWatchPlaybackPosition(currentUser.username, id, currentEpName, 0);
-    }
-    if (playerRef.current) {
-      playerRef.current.seekTo(0);
-      playerRef.current.play();
-    }
+    lastSavedTimeRef.current = 0;
+    updateWatchPlaybackPosition(historyOwner, movieId, currentEpName, resolvedServerName, 0);
+    playerRef.current?.playFrom(0);
   };
 
 
@@ -248,7 +235,6 @@ const WatchPage = () => {
 
   const handleSelectEpisode = (epNum) => {
     const cleanNum = String(epNum).replace(/^tap-?/i, '');
-    setActiveEpisodeState(cleanNum);
     const movieSlug = generateSlug(currentMovie?.title || '') || targetSlug;
     const serverSuffix = movieServers && movieServers.length > 1 ? `?server=${encodeURIComponent(resolvedServerName)}` : '';
     navigate(`/movie/${movieSlug}/tap-${cleanNum}${serverSuffix}`);
@@ -344,7 +330,7 @@ const WatchPage = () => {
         {/* Video Player Container */}
         <div className="w-full bg-surface-card rounded-2xl overflow-hidden border border-glass-border shadow-2xl">
           <VideoPlayer 
-            key={`${activeId}-${currentEpName}-${activeStreamUrl}`}
+            key={JSON.stringify([authLoading, username, activeId, currentEpName, resolvedServerName, activeStreamUrl])}
             ref={playerRef}
             url={activeStreamUrl}
             title={`${formattedTitle} - ${episodeLabel} (${quality})`}
@@ -379,7 +365,6 @@ const WatchPage = () => {
                 {episodes.length} Tập
               </span>
             </h3>
-            <span className="text-xs text-neon-cyan font-semibold">Click tập bất kỳ để chuyển luồng phát ngay lập tức</span>
           </div>
 
           <EpisodeSelector
@@ -387,9 +372,9 @@ const WatchPage = () => {
             servers={movieServers || []}
             activeServerName={resolvedServerName}
             onSelectServer={(name) => {
-              setActiveServerName(name);
               const nextParams = new URLSearchParams(searchParams);
               nextParams.set('server', name);
+              nextParams.delete('resume');
               setSearchParams(nextParams, { replace: true });
             }}
             activeEpisode={currentEpName}

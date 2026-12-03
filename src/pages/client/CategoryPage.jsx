@@ -4,7 +4,7 @@ import MovieCard from '../../components/ui/MovieCard';
 import { getMovies } from '../../services/movieService';
 import { ANIME_GENRES, ANIME_SEASONS } from '../../components/common/Navbar';
 import { getGenreDescription } from '../../utils/malGenres';
-import { isFeatureMovie } from '../../utils/movieFormat';
+import { isFeatureMovie, matchesMovieVersion, MOVIE_VERSIONS } from '../../utils/movieFormat';
 import { formatVietnameseSentenceCase } from '../../utils/textUtils';
 
 /**
@@ -72,6 +72,15 @@ const CategoryPage = () => {
   const typeParam = searchParams.get('type') || '';
   const seasonParam = searchParams.get('season') || '';
   const yearParam = searchParams.get('year') || '';
+  const rawVersion = searchParams.get('version');
+  const version = Object.hasOwn(MOVIE_VERSIONS, rawVersion) ? rawVersion : '';
+
+  const setVersion = (nextVersion) => {
+    const params = new URLSearchParams(searchParams);
+    if (nextVersion) params.set('version', nextVersion);
+    else params.delete('version');
+    setSearchParams(params);
+  };
 
   // Extract active genres from URL search params (?genres=Action,Comedy or ?genre=Action)
   const activeGenres = useMemo(() => {
@@ -132,6 +141,7 @@ const CategoryPage = () => {
     delete currentParams.type;
     delete currentParams.season;
     delete currentParams.year;
+    delete currentParams.version;
     setSearchParams(currentParams);
   };
 
@@ -160,7 +170,7 @@ const CategoryPage = () => {
     if (!Array.isArray(allMovies)) return [];
 
     let result = allMovies.filter(movie => {
-      if (!movie) return false;
+      if (!movie || (version && !matchesMovieVersion(movie, version))) return false;
 
       // 1. Search Query Filter
       if (searchQueryParam.trim()) {
@@ -226,7 +236,7 @@ const CategoryPage = () => {
     });
 
     return result;
-  }, [allMovies, activeGenres, searchQueryParam, matchMode, sortBy, typeParam, seasonParam, yearParam, hasAnySeasonData]);
+  }, [allMovies, activeGenres, searchQueryParam, matchMode, sortBy, typeParam, seasonParam, yearParam, version]);
 
   return (
     <div className="min-h-screen bg-background text-gray-100 flex flex-col pt-24 pb-20">
@@ -326,6 +336,18 @@ const CategoryPage = () => {
                 </span>
               </button>
 
+              <select
+                aria-label="Phiên bản phim"
+                value={version}
+                onChange={(e) => setVersion(e.target.value)}
+                className="min-h-11 px-3 rounded-xl bg-[#23294a] border border-white/15 text-xs font-bold text-gray-100 focus-visible:outline focus-visible:outline-amber-400 cursor-pointer"
+              >
+                <option value="">Mọi phiên bản</option>
+                {Object.entries(MOVIE_VERSIONS).map(([value, label]) => (
+                  <option key={value} value={value}>{label}</option>
+                ))}
+              </select>
+
               {/* Sort Selector (Year is primary & persisted in URL) */}
               <select
                 value={sortBy}
@@ -357,7 +379,13 @@ const CategoryPage = () => {
               </span>
             )}
 
-            {activeGenres.length === 0 && typeParam !== 'movie' && !yearParam ? (
+            {version && (
+              <span className="px-3 py-1 rounded-lg bg-neon-cyan/20 text-neon-cyan border border-neon-cyan/40 text-xs font-bold">
+                {MOVIE_VERSIONS[version]}
+              </span>
+            )}
+
+            {activeGenres.length === 0 && typeParam !== 'movie' && !yearParam && !version ? (
               <span className="px-3 py-1 rounded-lg bg-white/5 border border-white/10 text-gray-400 text-xs italic">
                 Tất cả thể loại (Chưa chọn lọc)
               </span>
@@ -380,7 +408,7 @@ const CategoryPage = () => {
               ))
             )}
 
-            {(activeGenres.length > 0 || typeParam === 'movie' || Boolean(yearParam)) && (
+            {(activeGenres.length > 0 || typeParam === 'movie' || yearParam || version) && (
               <button
                 type="button"
                 onClick={clearAllGenres}
@@ -440,42 +468,6 @@ const CategoryPage = () => {
       {/* Main Results Grid Container */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 md:px-12 py-8 space-y-8">
         
-        {/* Genre Tags Horizontal Quick-Pills */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <h2 className="text-xs font-bold text-gray-400 uppercase tracking-wider">
-              Chọn nhanh thể loại phổ biến:
-            </h2>
-            <button
-              type="button"
-              onClick={() => setIsFilterModalOpen(true)}
-              className="text-xs text-amber-400 hover:underline font-bold"
-            >
-              Xem tất cả ({ANIME_GENRES.length}) →
-            </button>
-          </div>
-
-          <div className="flex items-center space-x-2 overflow-x-auto no-scrollbar py-2">
-            {ANIME_GENRES.slice(0, 18).map((genre) => {
-              const isSelected = activeGenres.some(g => g.toLowerCase() === genre.toLowerCase());
-              return (
-                <button
-                  key={genre}
-                  type="button"
-                  onClick={() => toggleGenreParam(genre)}
-                  className={`px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-all border cursor-pointer ${
-                    isSelected
-                      ? 'bg-amber-400 text-black border-amber-400 font-black shadow-[0_0_12px_rgba(245,158,11,0.5)] scale-105'
-                      : 'bg-surface-card text-gray-300 border-glass-border hover:border-white/30 hover:text-white'
-                  }`}
-                >
-                  {isSelected ? `✓ ${genre}` : genre}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
         {/* MOVIE RESULTS GRID */}
         {isLoading ? (
           <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 2xl:grid-cols-8 gap-3 sm:gap-4">
@@ -489,7 +481,7 @@ const CategoryPage = () => {
             <div className="text-5xl">🎬</div>
             <h3 className="text-xl font-extrabold text-white">Chưa Tìm Thấy Phim Phù Hợp</h3>
             <p className="text-xs sm:text-sm text-gray-400 leading-relaxed">
-              Hiện tại không có bộ phim nào chứa đồng thời các thể loại: <strong className="text-amber-400">{activeGenres.join(', ')}</strong>.
+              Thử đổi từ khóa hoặc bộ lọc để xem thêm kết quả.
             </p>
             <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
               {matchMode === 'AND' && activeGenres.length > 1 && (

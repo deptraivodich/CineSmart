@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { formatVietnameseSentenceCase, generateSlug } from '../../utils/textUtils';
-import { deleteHistoryItem, clearUserWatchHistory } from '../../services/historyService';
+import { deleteHistoryItem, clearUserWatchHistory, getResumeWatchUrl } from '../../services/historyService';
 
 /**
  * WatchHistoryModal Component
@@ -191,7 +191,7 @@ const WatchHistoryModal = ({ isOpen, onClose, username, history = [], onHistoryC
 
                       <div className="flex items-center gap-1.5 pt-1">
                         <Link
-                          to={`/movie/${generateSlug(item.title) || item.movieId}/tap-${item.episode || '1'}`}
+                          to={getResumeWatchUrl(item)}
                           onClick={onClose}
                           className="flex-1 py-1.5 px-2 rounded-lg bg-gradient-to-r from-neon-cyan to-blue-500 hover:from-cyan-400 hover:to-blue-400 text-black font-black text-[11px] text-center shadow-md transition-all flex items-center justify-center gap-1"
                         >

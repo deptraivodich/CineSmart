@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
+import { RiFilmLine } from 'react-icons/ri';
 import { useAuth } from '../../contexts/AuthContext';
 import TrollLogoutModal from '../ui/TrollLogoutModal';
 import Secret210Modal from '../ui/Secret210Modal';
@@ -7,6 +8,7 @@ import dragonLogo from '../../assets/dragon-logo.png';
 import meoDenLogo from '../../assets/meo_den.png';
 
 import { MAL_GENRES, getGenreDescription, findGenreJumpTarget } from '../../utils/malGenres';
+import { MOVIE_VERSIONS } from '../../utils/movieFormat';
 
 // Official MyAnimeList Anime Genres, Explicit Genres, Themes & Demographics (Sorted A-Z)
 export const ANIME_GENRES = MAL_GENRES;
@@ -26,7 +28,7 @@ const Navbar = () => {
   const [isSecret210Open, setIsSecret210Open] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedGenres, setSelectedGenres] = useState([]);
-  const [drawerSection, setDrawerSection] = useState(null); // null | 'genres' | 'season'
+  const [drawerSection, setDrawerSection] = useState(null);
   const [activeDescGenre, setActiveDescGenre] = useState('Action');
   const [jumpedGenre, setJumpedGenre] = useState(null);
   const genrePanelRef = useRef(null);
@@ -37,6 +39,11 @@ const Navbar = () => {
   const filterSubmitRef = useRef(null);
   const navigate = useNavigate();
   const location = useLocation();
+  const isHomePage = location.pathname === '/';
+  const catalogueParams = new URLSearchParams(
+    ['/the-loai', '/category', '/genres', '/search'].includes(location.pathname) ? location.search : ''
+  );
+  const selectedVersion = catalogueParams.get('version') || '';
 
   // Sync selected genres from URL params when visiting /the-loai
   useEffect(() => {
@@ -169,10 +176,10 @@ const Navbar = () => {
     <>
       {/* Main Top Bar Header - Always Solid Navy & Highly Visible */}
       <header data-site-chrome className="fixed top-0 left-0 right-0 z-[9999] bg-[#161a2e]/95 backdrop-blur-md border-b border-white/10 shadow-2xl py-2.5 transition-all">
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 md:px-8 flex items-center justify-between gap-2 md:gap-3">
+        <div className={`max-w-7xl mx-auto px-3 sm:px-6 md:px-8 flex items-center justify-between md:gap-3 ${isHomePage ? 'gap-1 sm:gap-2 max-[359px]:px-2' : 'gap-2'}`}>
 
           {/* Left Section: Menu Hamburger & Brand Logo with Slogan */}
-          <div className="flex min-w-0 items-center space-x-2 sm:space-x-4 flex-shrink-0">
+          <div className={`flex min-w-0 items-center space-x-2 sm:space-x-4 ${isHomePage ? 'shrink sm:shrink-0 max-[359px]:space-x-1' : 'shrink-0'}`}>
 
             {/* Hamburger Button */}
             <button
@@ -188,15 +195,15 @@ const Navbar = () => {
 
             {/* Brand Logo with Dragon Icon & Slogan */}
             <Link to="/" className="flex min-w-0 items-center space-x-1.5 sm:space-x-2.5 group">
-              <div className="relative hidden min-[360px]:block">
+              <div className={`relative hidden ${isHomePage ? 'min-[420px]:block' : 'min-[360px]:block'}`}>
                 <img
                   src={dragonLogo}
                   alt="Dragon Logo"
                   className="w-8 h-8 sm:w-10 sm:h-10 object-contain drop-shadow-[0_0_12px_rgba(255,255,255,0.95)] group-hover:scale-110 transition-transform duration-300"
                 />
               </div>
-              <div className="flex flex-col">
-                <div className="flex items-center text-lg sm:text-2xl font-black tracking-tight leading-none">
+              <div className={`flex flex-col ${isHomePage ? 'min-w-0' : ''}`}>
+                <div className={`flex items-center text-lg sm:text-2xl font-black tracking-tight leading-none ${isHomePage ? 'max-sm:block max-sm:truncate max-[359px]:text-sm' : ''}`}>
                   <span className="text-amber-400">210</span>
                   <span className="text-[#38bdf8]">LoliPhim</span>
                 </div>
@@ -226,7 +233,7 @@ const Navbar = () => {
           </div>
 
           {/* Right Section: Buttons (Thể Loại & Thành Viên / Admin) */}
-          <div className="flex items-center space-x-2 sm:space-x-3 flex-shrink-0">
+          <div className={`flex items-center shrink-0 ${isHomePage ? 'gap-1 sm:gap-3' : 'space-x-2 sm:space-x-3'}`}>
             <button
               type="button"
               onClick={() => setMenuOpen(true)}
@@ -247,6 +254,17 @@ const Navbar = () => {
               >
                 <span>👑</span>
                 <span className="hidden md:inline">Admin</span>
+              </Link>
+            )}
+
+            {isHomePage && (
+              <Link
+                to="/the-loai"
+                title="Kho phim"
+                className="h-11 min-w-11 sm:h-auto sm:px-3.5 sm:py-1.5 inline-flex items-center justify-center gap-1.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-gray-100 text-xs font-bold transition-colors whitespace-nowrap"
+              >
+                <RiFilmLine size={16} aria-hidden="true" />
+                <span className="sr-only sm:not-sr-only">Kho phim</span>
               </Link>
             )}
 
@@ -271,7 +289,7 @@ const Navbar = () => {
             ) : (
               <Link
                 to="/login"
-                className="px-4 sm:px-5 py-1.5 rounded-full bg-[#ffce45] hover:bg-amber-300 text-gray-900 font-black text-xs transition-all shadow-md flex items-center space-x-1"
+                className={`sm:px-5 py-1.5 rounded-full bg-[#ffce45] hover:bg-amber-300 text-gray-900 font-black text-xs transition-all shadow-md flex items-center space-x-1 ${isHomePage ? 'px-2.5 whitespace-nowrap' : 'px-4'}`}
               >
                 <span>Đăng nhập</span>
               </Link>
@@ -330,7 +348,7 @@ const Navbar = () => {
                 <span>{currentUser ? (currentUser.displayName || currentUser.username || 'User') : 'Đăng nhập'}</span>
               </Link>
 
-              {/* 2. COMPACT NAVIGATION GRID (Thể loại ▾, Movie, Season ▾) */}
+              {/* Catalogue navigation */}
               <div className="pt-2 border-t border-white/10 space-y-3">
                 <div className="grid grid-cols-2 gap-2.5 text-sm font-bold">
                   <button
@@ -367,7 +385,42 @@ const Navbar = () => {
                     <span>🗓️ Season (Anime theo mùa)</span>
                     <span className="text-xs">{drawerSection === 'season' ? '▴' : '▾'}</span>
                   </button>
+
+                  <button
+                    type="button"
+                    aria-expanded={drawerSection === 'version'}
+                    onClick={() => setDrawerSection(drawerSection === 'version' ? null : 'version')}
+                    className="col-span-2 min-h-11 flex items-center justify-between px-3 py-2.5 rounded-xl bg-[#23294a] text-gray-100 hover:bg-white/10 border border-white/10 transition-colors cursor-pointer"
+                  >
+                    <span>Phiên bản phim</span>
+                    <span aria-hidden="true" className="text-xs">{drawerSection === 'version' ? '▴' : '▾'}</span>
+                  </button>
                 </div>
+
+                {drawerSection === 'version' && (
+                  <div className="p-2 rounded-xl bg-[#1a203d] border border-white/10 flex flex-wrap gap-1.5">
+                    {Object.entries({ '': 'Tất cả', ...MOVIE_VERSIONS }).map(([version, label]) => {
+                      const params = new URLSearchParams(catalogueParams);
+                      if (version) params.set('version', version);
+                      else params.delete('version');
+                      return (
+                        <Link
+                          key={version}
+                          to={{ pathname: '/the-loai', search: params.toString() }}
+                          aria-current={selectedVersion === version ? 'true' : undefined}
+                          onClick={() => setMenuOpen(false)}
+                          className={`min-h-11 inline-flex items-center px-3 rounded-lg text-xs font-bold transition-colors ${
+                            selectedVersion === version
+                              ? 'bg-amber-400/20 text-amber-300'
+                              : 'text-gray-200 hover:bg-white/10 hover:text-white'
+                          }`}
+                        >
+                          {label}
+                        </Link>
+                      );
+                    })}
+                  </div>
+                )}
 
                 {/* Expandable Season Grid (AnimeVietsub style) */}
                 {drawerSection === 'season' && (

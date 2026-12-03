@@ -1,5 +1,22 @@
 import { deduplicateEpisodes } from './textUtils.js';
 import { legacyMovieMetadata } from '../data/legacyMovieMetadata.js';
+import { normalizeServerName } from './movieImport.js';
+
+export const MOVIE_VERSIONS = { vietsub: 'Vietsub', 'long-tieng': 'Lồng tiếng' };
+
+export function matchesMovieVersion(movie, version) {
+  const servers = Array.isArray(movie.servers) ? movie.servers.filter(
+    server => Array.isArray(server?.episodes) && server.episodes.some(episode => episode?.url || episode?.m3u8Url)
+  ) : [];
+  if (servers.length) {
+    const serverName = version === 'long-tieng' ? 'Lồng Tiếng' : 'Vietsub';
+    return servers.some(server => normalizeServerName(server.name) === serverName);
+  }
+  // Older titles use the default Vietsub stream without a server list.
+  return version === 'vietsub' && Boolean(movie.m3u8Url || (
+    Array.isArray(movie.episodes) && movie.episodes.some(episode => episode?.url || episode?.m3u8Url)
+  ));
+}
 
 export function durationMinutes(value) {
   if (typeof value === 'number') return Number.isFinite(value) && value > 0 ? value : null;

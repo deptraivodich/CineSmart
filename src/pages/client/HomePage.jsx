@@ -6,7 +6,7 @@ import ContinuousMarquee from '../../components/ui/ContinuousMarquee';
 import WatchHistoryModal from '../../components/ui/WatchHistoryModal';
 import FavoritesModal from '../../components/ui/FavoritesModal';
 import { getMovies, getHomepageLayout } from '../../services/movieService';
-import { getUserWatchHistory } from '../../services/historyService';
+import { getResumeWatchUrl, getUserWatchHistory } from '../../services/historyService';
 import {
   getUserFavorites,
   getLeaderboardTrending,
@@ -26,9 +26,10 @@ const HomePage = () => {
   // Hero Carousel Slide Index
   const [currentSlide, setCurrentSlide] = useState(0);
 
-  // Watch History State for current logged-in user
-  const { currentUser } = useAuth();
-  const [userHistory, setUserHistory] = useState([]);
+  const { currentUser, loading: authLoading } = useAuth();
+  const historyOwner = authLoading ? undefined : currentUser?.username || null;
+  const [watchHistory, setWatchHistory] = useState(null);
+  const userHistory = watchHistory?.owner === historyOwner ? watchHistory?.items || [] : [];
   const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false);
 
   // Favorites State
@@ -42,13 +43,8 @@ const HomePage = () => {
 
   // Refresh user watch history
   const refreshHistory = useCallback(() => {
-    if (currentUser?.username) {
-      const hist = getUserWatchHistory(currentUser.username);
-      setUserHistory(Array.isArray(hist) ? hist : []);
-    } else {
-      setUserHistory([]);
-    }
-  }, [currentUser?.username]);
+    setWatchHistory({ owner: historyOwner, items: getUserWatchHistory(historyOwner) });
+  }, [historyOwner]);
 
   // Refresh user favorites
   const refreshFavorites = useCallback(async () => {
@@ -90,28 +86,27 @@ const HomePage = () => {
 
   useEffect(() => {
     refreshHistory();
+    window.addEventListener('210loliphim_history_updated', refreshHistory);
+    return () => window.removeEventListener('210loliphim_history_updated', refreshHistory);
+  }, [refreshHistory]);
+
+  useEffect(() => {
     refreshFavorites();
     refreshLeaderboards();
-
-    const handleHistoryUpdate = () => {
-      refreshHistory();
-    };
 
     const handleFavoritesUpdate = () => {
       refreshFavorites();
       refreshLeaderboards();
     };
 
-    window.addEventListener('210loliphim_history_updated', handleHistoryUpdate);
     window.addEventListener('210loliphim_favorites_updated', handleFavoritesUpdate);
     window.addEventListener('210loliphim_interactions_updated', handleFavoritesUpdate);
 
     return () => {
-      window.removeEventListener('210loliphim_history_updated', handleHistoryUpdate);
       window.removeEventListener('210loliphim_favorites_updated', handleFavoritesUpdate);
       window.removeEventListener('210loliphim_interactions_updated', handleFavoritesUpdate);
     };
-  }, [refreshHistory, refreshFavorites, refreshLeaderboards]);
+  }, [refreshFavorites, refreshLeaderboards]);
 
   useEffect(() => {
     const fetchData = async () => {
@@ -488,7 +483,6 @@ const HomePage = () => {
 
             <ContinuousMarquee
               items={top10Movies.filter(movie => movie !== undefined && movie !== null && movie.id).slice(0, 10)}
-              loop={false}
               className="px-3"
               direction="left"
               speed={30}
@@ -509,8 +503,8 @@ const HomePage = () => {
           </section>
         )}
 
-        {/* SECTION: LỊCH SỬ XEM PHIM (Chỉ hiển thị khi người dùng đã có lịch sử xem) */}
-        {currentUser && carouselHistory.length > 0 && (
+        {/* SECTION: LỊCH SỬ XEM PHIM */}
+        {carouselHistory.length > 0 && (
           <section className="space-y-4 overflow-visible animate-fadeIn">
             <div className="flex items-center justify-between">
               <div
@@ -550,6 +544,10 @@ const HomePage = () => {
                     : 'left-1/2 -translate-x-1/2 origin-center';
                 const formattedTitle = formatVietnameseSentenceCase(item.title || 'Phim');
                 const itemSlug = generateSlug(item.title) || item.movieId;
+                const resumeUrl = getResumeWatchUrl(item);
+                const percent = item.duration > 0
+                  ? Math.round(Math.min(100, Math.max(0, (item.currentTime || 0) / item.duration * 100)))
+                  : null;
 
                 return (
                   <div
@@ -563,7 +561,7 @@ const HomePage = () => {
                       </span>
                     </div>
 
-                    <Link to={`/movie/${itemSlug}/tap-${item.episode || '1'}`} className="block relative w-full aspect-[2/3] rounded-xl overflow-hidden border border-white/10 shadow-xl group-hover:border-neon-cyan/50 transition-colors">
+                    <Link to={resumeUrl} className="block relative w-full aspect-[2/3] rounded-xl overflow-hidden border border-white/10 shadow-xl group-hover:border-neon-cyan/50 transition-colors">
                       <img
                         src={item.poster || 'https://images.unsplash.com/photo-1534447677768-be436bb09401?w=200'}
                         alt={formattedTitle}
@@ -595,33 +593,42 @@ const HomePage = () => {
                           <span className="px-2 py-0.5 rounded text-[10px] font-black bg-neon-cyan text-black shadow-md">
                             Đang xem: Tập {item.episode || '1'}
                           </span>
-                          {item.currentTime > 0 && (
-                            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-black/70 text-neon-cyan border border-neon-cyan/40">
-                              ⏱️ {item.progressText || `${Math.floor(item.currentTime / 60)}p`}
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="absolute bottom-1 right-2 z-10">
-                          <span className="text-[10px] text-amber-300 font-mono font-bold drop-shadow-md">
-                            {item.timestamp}
-                          </span>
                         </div>
                       </div>
 
-                      <div className="relative px-3.5 pb-3.5 -mt-6 sm:-mt-8">
+                      <div className="relative space-y-2.5 px-3.5 pb-3.5 -mt-6 sm:-mt-8">
                         <h3 className="text-white font-black text-sm sm:text-base truncate drop-shadow-lg">
                           {formattedTitle}
                         </h3>
                         {item.originalTitle && (
-                          <p className="text-amber-400 text-[11px] sm:text-xs mb-2.5 sm:mb-3 truncate drop-shadow-md font-medium">
+                          <p className="text-amber-400 text-[11px] sm:text-xs truncate drop-shadow-md font-medium">
                             {item.originalTitle}
                           </p>
                         )}
 
-                        <div className="flex items-center gap-1.5 sm:gap-2 mb-2.5 sm:mb-3.5 w-full">
+                        <div className="space-y-1 text-[10px] tabular-nums">
+                          {item.currentTime > 0 && (
+                            <div className="flex flex-wrap items-center justify-between gap-x-2 text-gray-200">
+                              <span>Đã xem {item.progressText || `${Math.floor(item.currentTime / 60)} phút`}</span>
+                              {percent !== null && <span className="text-neon-cyan font-bold">{percent}%</span>}
+                            </div>
+                          )}
+                          {percent !== null && (
+                            <div
+                              role="progressbar"
+                              aria-label="Tiến độ xem"
+                              aria-valuenow={percent}
+                              className="h-1.5 rounded-full bg-white/15 overflow-hidden"
+                            >
+                              <div className="h-full rounded-full bg-neon-cyan" style={{ width: `${percent}%` }} />
+                            </div>
+                          )}
+                          {item.timestamp && <p className="text-gray-300">Lần xem cuối {item.timestamp}</p>}
+                        </div>
+
+                        <div className="flex items-center gap-1.5 sm:gap-2 w-full">
                           <Link
-                            to={`/movie/${itemSlug}/tap-${item.episode || '1'}`}
+                            to={resumeUrl}
                             className="flex-1 bg-gradient-to-r from-neon-cyan to-blue-500 hover:from-cyan-400 hover:to-blue-400 text-black font-extrabold py-1.5 px-2.5 rounded-lg transition-colors flex justify-center items-center gap-1 shadow-md text-xs"
                           >
                             <svg className="w-3.5 h-3.5 fill-current flex-shrink-0" viewBox="0 0 24 24"><path d="M8 5v14l11-7z" /></svg>
@@ -637,7 +644,7 @@ const HomePage = () => {
                           </Link>
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-1 sm:gap-1.5 mb-2 text-[9px] sm:text-[10px] font-semibold">
+                        <div className="flex flex-wrap items-center gap-1 sm:gap-1.5 text-[9px] sm:text-[10px] font-semibold">
                           <span className="px-1.5 py-0.5 rounded border border-amber-400/80 text-amber-400 bg-amber-400/10">
                             ★ {item.imdb || '8.0'} IMDb
                           </span>
@@ -860,11 +867,11 @@ const HomePage = () => {
       </div>
 
       {/* Full Watch History Modal */}
-      {currentUser && (
+      {historyOwner !== undefined && (
         <WatchHistoryModal
           isOpen={isHistoryModalOpen}
           onClose={() => setIsHistoryModalOpen(false)}
-          username={currentUser.username}
+          username={historyOwner}
           history={userHistory}
           onHistoryChange={refreshHistory}
         />

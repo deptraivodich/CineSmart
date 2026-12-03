@@ -5,7 +5,7 @@ import React, { useRef, useState, useEffect, useId, useCallback } from 'react';
  * 
  * Continuous auto-scroll / marquee for movie card rows with Interactive Fast-Forward Scrubbing:
  * 1. Seamless Infinite Auto-Scroll: Mathematically wraps cycle distance D without visible jump.
- * 2. Interactive Mouse Wheel Scrubbing: Roll wheel to glide/tua quickly forward & backward.
+ * 2. Horizontal Wheel Scrubbing: Swipe sideways or use Shift + wheel.
  * 3. Drag-to-Scrub: Click and drag with mouse/touch to scrub back and forth with momentum inertia.
  * 4. Fast-Forward Arrows: Hover reveals Left (‹) & Right (›) buttons to jump through cards instantly.
  * 5. Safe Link Navigation: Normal clicks navigate to movies; dragging cancels accidental clicks.
@@ -184,22 +184,23 @@ const ContinuousMarquee = ({
     };
   }, [isMeasured, cycleWidth, direction, safeSpeed, loopEnabled]);
 
-  // Native non-passive Mouse Wheel Listener (allows smooth horizontal scrubbing without jumping page)
+  // Only capture gestures meant to move the film row horizontally.
   useEffect(() => {
     const container = containerRef.current;
     if (!loopEnabled || !container) return;
 
     const handleWheel = (e) => {
-      const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
-      if (Math.abs(delta) > 2) {
-        // Prevent vertical page scroll while user scrubs the movie marquee
-        e.preventDefault();
+      const isHorizontal = Math.abs(e.deltaX) > Math.abs(e.deltaY);
+      if (e.ctrlKey || (!isHorizontal && !e.shiftKey)) return;
 
-        lastInteractionTimeRef.current = Date.now();
-        const scrubAmount = delta * 1.5;
-        currentOffsetRef.current -= scrubAmount;
-        velocityRef.current = -scrubAmount * 9; // smooth momentum follow-through
-      }
+      const delta = isHorizontal ? e.deltaX : e.deltaY;
+      if (Math.abs(delta) <= 2) return;
+
+      e.preventDefault();
+      lastInteractionTimeRef.current = Date.now();
+      const scrubAmount = delta * 1.5;
+      currentOffsetRef.current -= scrubAmount;
+      velocityRef.current = -scrubAmount * 9; // smooth momentum follow-through
     };
 
     container.addEventListener('wheel', handleWheel, { passive: false });
@@ -309,7 +310,7 @@ const ContinuousMarquee = ({
         disabled={!loopEnabled && !scrollEdges.left}
         className="absolute left-1 sm:left-3 top-1/2 -translate-y-1/2 z-30 w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-black/80 hover:bg-neon-cyan text-white hover:text-black border border-white/20 hover:border-neon-cyan backdrop-blur-md flex items-center justify-center transition-all duration-300 opacity-100 sm:opacity-0 group-hover/marquee:opacity-100 focus-visible:opacity-100 disabled:invisible hover:scale-110 shadow-[0_4px_20px_rgba(0,0,0,0.8)] cursor-pointer select-none active:scale-95"
         aria-label="Tua lùi"
-        title="Tua lùi (Cuộn chuột hoặc bấm để lướt qua nhanh)"
+        title="Tua lùi"
       >
         <svg className="w-5 h-5 fill-current" viewBox="0 0 24 24">
           <path d="M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z" />
@@ -322,7 +323,7 @@ const ContinuousMarquee = ({
         disabled={!loopEnabled && !scrollEdges.right}
         className="absolute right-1 sm:right-3 top-1/2 -translate-y-1/2 z-30 w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-black/80 hover:bg-neon-cyan text-white hover:text-black border border-white/20 hover:border-neon-cyan backdrop-blur-md flex items-center justify-center transition-all duration-300 opacity-100 sm:opacity-0 group-hover/marquee:opacity-100 focus-visible:opacity-100 disabled:invisible hover:scale-110 shadow-[0_4px_20px_rgba(0,0,0,0.8)] cursor-pointer select-none active:scale-95"
         aria-label="Tua tới"
-        title="Tua tới (Cuộn chuột hoặc bấm để lướt qua nhanh)"
+        title="Tua tới"
       >
         <svg className="w-5 h-5 fill-current" viewBox="0 0 24 24">
           <path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z" />

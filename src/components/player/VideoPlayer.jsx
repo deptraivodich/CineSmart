@@ -29,6 +29,8 @@ const VideoPlayer = forwardRef(({
   const artRef = useRef(null);
   const artInstanceRef = useRef(null);
   const hlsInstanceRef = useRef(null);
+  const pendingStartRef = useRef(null);
+  const applyPendingStartRef = useRef(null);
   const epActionsRef = useRef({ hasPrevEpisode, hasNextEpisode, onPrevEpisode, onNextEpisode });
 
   const syncEpisodeControlState = (controlName, enabled) => {
@@ -51,6 +53,10 @@ const VideoPlayer = forwardRef(({
 
   // Expose imperative handle methods for parent components
   useImperativeHandle(ref, () => ({
+    playFrom: (seconds) => {
+      pendingStartRef.current = seconds;
+      applyPendingStartRef.current?.();
+    },
     play: () => {
       if (artInstanceRef.current) artInstanceRef.current.play();
     },
@@ -275,15 +281,34 @@ const VideoPlayer = forwardRef(({
       },
     });
 
-    // Hook timeupdate, pause, and ended events to notify parent
+    const video = art.video;
+    const applyPendingStart = () => {
+      const seconds = pendingStartRef.current;
+      if (seconds === null || video.readyState === 0) return;
+      pendingStartRef.current = null;
+      video.currentTime = Number.isFinite(video.duration) ? Math.min(seconds, video.duration) : seconds;
+      // The browser may require a manual Play click. Keep the restored position in that case.
+      video.play().catch(() => {});
+    };
+    applyPendingStartRef.current = applyPendingStart;
+    video.addEventListener('loadedmetadata', applyPendingStart);
+    applyPendingStart();
+
+    let hasPlayed = false;
+    const flushProgress = () => {
+      if (hasPlayed) onTimeUpdate?.(video.currentTime, video.duration, true);
+    };
+    window.addEventListener('pagehide', flushProgress);
+
     art.on('video:play', () => {
+      hasPlayed = true;
       if (onPlay) {
         onPlay();
       }
     });
 
     art.on('video:timeupdate', () => {
-      if (onTimeUpdate && typeof art.currentTime === 'number') {
+      if (hasPlayed && onTimeUpdate && typeof art.currentTime === 'number') {
         onTimeUpdate(art.currentTime, art.duration || 0);
       }
     });
@@ -292,23 +317,17 @@ const VideoPlayer = forwardRef(({
       if (onPause && typeof art.currentTime === 'number') {
         onPause(art.currentTime);
       }
-      if (onTimeUpdate && typeof art.currentTime === 'number') {
-        onTimeUpdate(art.currentTime, art.duration || 0);
-      }
+      flushProgress();
     });
 
-    art.on('video:ended', () => {
-      if (onTimeUpdate && typeof art.currentTime === 'number') {
-        onTimeUpdate(art.currentTime, art.duration || 0);
-      }
-    });
+    art.on('video:ended', flushProgress);
 
     artInstanceRef.current = art;
 
     // Keyboard '>' or ArrowRight always seeks forward +10s
     const handleKeyDown = (e) => {
       const tag = document.activeElement?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || document.activeElement?.isContentEditable) return;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || document.activeElement?.isContentEditable) return;
       if (e.key === '>' || e.key === 'ArrowRight') {
         e.preventDefault();
         e.stopPropagation();
@@ -318,12 +337,16 @@ const VideoPlayer = forwardRef(({
     window.addEventListener('keydown', handleKeyDown, { capture: true });
 
     return () => {
+      flushProgress();
+      video.removeEventListener('loadedmetadata', applyPendingStart);
+      window.removeEventListener('pagehide', flushProgress);
       window.removeEventListener('keydown', handleKeyDown, { capture: true });
-      if (artInstanceRef.current && artInstanceRef.current.destroy) {
-        artInstanceRef.current.destroy(true);
-      }
+      art.destroy(true);
+      artInstanceRef.current = null;
+      applyPendingStartRef.current = null;
       if (hlsInstanceRef.current) {
         hlsInstanceRef.current.destroy();
+        hlsInstanceRef.current = null;
       }
     };
   }, [url, poster, autoPlay]);

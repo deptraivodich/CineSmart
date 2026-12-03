@@ -1,10 +1,19 @@
 /**
  * 210LoliPhim Watch History Service
  * Stores and manages user watch history in localStorage DB
- * Format: { username, movieId, movieTitle, originalTitle, poster, banner, imdb, year, quality, ageRating, season, episodesStatus, genres, episode, currentTime, duration, progressText, timestamp, watchedAt }
+ * Format: { username, movieId, title, originalTitle, poster, banner, imdb, year, quality, ageRating, season, episodesStatus, genres, episode, server, currentTime, duration, progressText, timestamp, watchedAt }
  */
 
+import { generateSlug } from '../utils/slugUtils.js';
+
 const HISTORY_STORAGE_KEY = '210loliphim_watch_history_db';
+
+export function getResumeWatchUrl(item) {
+  const movieSlug = generateSlug(item.title) || item.movieId;
+  const params = new URLSearchParams({ resume: '1' });
+  if (item.server) params.set('server', item.server);
+  return `/movie/${movieSlug}/tap-${item.episode || '1'}?${params}`;
+}
 
 // Helper: Format current time as "giờ:phút - ngày/tháng/năm" (e.g. 16:05 - 15/08/2026)
 export function formatWatchTime(date = new Date()) {
@@ -57,14 +66,13 @@ function saveAllHistoryToStorage(historyList) {
 
 /**
  * Record or update watch history for a user
- * @param {string} username - User identifier
+ * @param {string|null} username - User identifier or null for this browser's guest history
  * @param {object} movie - Movie object
  * @param {string|number} episode - Current episode watched
- * @param {number} currentTime - Playback position in seconds
- * @param {number} duration - Total video duration in seconds
+ * @param {string} server - Current playback version
  */
-export function recordWatchHistory(username, movie, episode = '1', currentTime = 0, duration = 0) {
-  if (!username || !movie || !movie.id) return;
+export function recordWatchHistory(username, movie, episode = '1', server = '') {
+  if (username === undefined || !movie?.id) return;
 
   const historyList = getAllHistoryFromStorage();
   const movieIdStr = String(movie.id);
@@ -79,18 +87,15 @@ export function recordWatchHistory(username, movie, episode = '1', currentTime =
 
   const existing = existingIndex >= 0 ? historyList[existingIndex] : null;
 
-  // Preserve previously recorded currentTime if newly supplied currentTime is 0 and episode matches
-  let finalCurrentTime = currentTime;
-  let finalDuration = duration;
-  if (finalCurrentTime <= 0 && existing && String(existing.episode) === String(episode)) {
-    finalCurrentTime = existing.currentTime || 0;
-    finalDuration = existing.duration || duration || 0;
-  }
+  const sameStream = existing && String(existing.episode) === String(episode)
+    && (!existing.server || existing.server === server);
+  const finalCurrentTime = sameStream ? existing.currentTime || 0 : 0;
+  const finalDuration = sameStream ? existing.duration || 0 : 0;
 
   const progressText = finalCurrentTime > 0 ? formatDurationToMinutesSeconds(finalCurrentTime) : '0 giây';
 
   const historyEntry = {
-    id: `${username}_${movieIdStr}`,
+    id: `${username ?? ''}_${movieIdStr}`,
     username: username,
     movieId: movieIdStr,
     title: movie.title || 'Phim mới',
@@ -105,11 +110,12 @@ export function recordWatchHistory(username, movie, episode = '1', currentTime =
     episodesStatus: movie.episodesStatus || 'Tập hoàn tất',
     genres: Array.isArray(movie.genres) ? movie.genres : (movie.genres ? [movie.genres] : ['Phim bộ']),
     episode: String(episode),
+    server,
     currentTime: Math.floor(finalCurrentTime),
     duration: Math.floor(finalDuration),
     progressText: progressText,
-    timestamp: timestamp,
-    watchedAt: watchedAt
+    timestamp: (sameStream && existing.timestamp) || timestamp,
+    watchedAt: (sameStream && existing.watchedAt) || watchedAt
   };
 
   if (existingIndex >= 0) {
@@ -124,20 +130,19 @@ export function recordWatchHistory(username, movie, episode = '1', currentTime =
 /**
  * Update playback position in history for current movie & episode
  */
-export function updateWatchPlaybackPosition(username, movieId, episode, currentTime, duration = 0) {
-  if (!username || !movieId) return;
+export function updateWatchPlaybackPosition(username, movieId, episode, server, currentTime, duration = 0) {
+  if (username === undefined || !movieId || !Number.isFinite(currentTime) || currentTime < 0) return;
   const historyList = getAllHistoryFromStorage();
   const movieIdStr = String(movieId);
-  const existingIndex = historyList.findIndex(
-    item => item.username === username && String(item.movieId) === movieIdStr
+  const item = historyList.find(
+    entry => entry.username === username && String(entry.movieId) === movieIdStr
+      && String(entry.episode) === String(episode) && entry.server === server
   );
 
-  if (existingIndex >= 0) {
-    const item = historyList[existingIndex];
+  if (item) {
     const now = new Date();
-    item.episode = String(episode);
     item.currentTime = Math.floor(currentTime);
-    item.duration = Math.floor(duration);
+    if (Number.isFinite(duration) && duration > 0) item.duration = Math.floor(duration);
     item.progressText = formatDurationToMinutesSeconds(currentTime);
     item.timestamp = formatWatchTime(now);
     item.watchedAt = now.getTime();
@@ -149,7 +154,7 @@ export function updateWatchPlaybackPosition(username, movieId, episode, currentT
  * Get history record for a specific user, movie and episode
  */
 export function getMovieHistory(username, movieId) {
-  if (!username || !movieId) return null;
+  if (username === undefined || !movieId) return null;
   const historyList = getAllHistoryFromStorage();
   return historyList.find(
     item => item.username === username && String(item.movieId) === String(movieId)
@@ -158,11 +163,11 @@ export function getMovieHistory(username, movieId) {
 
 /**
  * Get watch history for a specific user, sorted from newest to oldest
- * @param {string} username 
+ * @param {string|null} username
  * @returns {Array} List of watch history items
  */
 export function getUserWatchHistory(username) {
-  if (!username) return [];
+  if (username === undefined) return [];
   const historyList = getAllHistoryFromStorage();
   return historyList
     .filter(item => item.username === username)
@@ -171,11 +176,11 @@ export function getUserWatchHistory(username) {
 
 /**
  * Delete a single history item for a user
- * @param {string} username 
+ * @param {string|null} username
  * @param {string} movieId 
  */
 export function deleteHistoryItem(username, movieId) {
-  if (!username || !movieId) return;
+  if (username === undefined || !movieId) return;
   const historyList = getAllHistoryFromStorage();
   const updated = historyList.filter(
     item => !(item.username === username && String(item.movieId) === String(movieId))
@@ -185,10 +190,10 @@ export function deleteHistoryItem(username, movieId) {
 
 /**
  * Clear entire watch history for a user
- * @param {string} username 
+ * @param {string|null} username
  */
 export function clearUserWatchHistory(username) {
-  if (!username) return;
+  if (username === undefined) return;
   const historyList = getAllHistoryFromStorage();
   const updated = historyList.filter(item => item.username !== username);
   saveAllHistoryToStorage(updated);
