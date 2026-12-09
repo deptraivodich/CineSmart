@@ -6,7 +6,7 @@ export async function replyToChat(body, { apiKey, model = 'gemini-3.5-flash-lite
   const context = buildChatContext(body.message, body.available_movies, [], '', { rank: false });
   const counts = { catalogTotal: validCount(body.catalog_total), matchingTotal: validCount(body.matching_total), cloudTotal: validCount(cloudTotal) };
   const fallback = notice => ({ reply: catalogReply(context.message, context.available_movies, counts), mode: 'catalog', notice });
-  if (['count', 'recommend'].includes(chatIntent(context.message))) return fallback('Đã đối chiếu dữ liệu kho phim.');
+  if (['count', 'episodes', 'recommend'].includes(chatIntent(context.message))) return fallback('Đã đối chiếu dữ liệu kho phim.');
   if (!apiKey) return fallback('AI chưa được cấu hình. Đang gợi ý từ kho phim.');
   const conversation = (Array.isArray(body.conversation) ? body.conversation : []).slice(-6)
     .filter(message => ['user', 'ai'].includes(message?.sender) && typeof message.text === 'string')

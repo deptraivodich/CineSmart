@@ -1,6 +1,6 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { Link } from 'react-router-dom';
-import { RiErrorWarningLine } from 'react-icons/ri';
+import { RiArrowLeftSLine, RiArrowRightSLine, RiErrorWarningLine } from 'react-icons/ri';
 import MovieCard from '../../components/ui/MovieCard';
 import ContinuousMarquee from '../../components/ui/ContinuousMarquee';
 import WatchHistoryModal from '../../components/ui/WatchHistoryModal';
@@ -31,6 +31,8 @@ const HomePage = () => {
   const [watchHistory, setWatchHistory] = useState(null);
   const userHistory = watchHistory?.owner === historyOwner ? watchHistory?.items || [] : [];
   const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false);
+  const historyRowRef = useRef(null);
+  const [historyEdges, setHistoryEdges] = useState({ left: false, right: false });
 
   // Favorites State
   const [favoriteMovieIds, setFavoriteMovieIds] = useState([]);
@@ -232,6 +234,28 @@ const HomePage = () => {
     const latest10 = userHistory.slice(0, 10);
     return [...latest10].reverse();
   }, [userHistory]);
+
+  const updateHistoryEdges = useCallback(() => {
+    const row = historyRowRef.current;
+    if (!row) return;
+    const left = row.scrollLeft > 1;
+    const right = row.scrollLeft < row.scrollWidth - row.clientWidth - 1;
+    setHistoryEdges(previous => previous.left === left && previous.right === right ? previous : { left, right });
+  }, []);
+
+  useEffect(() => {
+    const row = historyRowRef.current;
+    if (!row) return;
+    updateHistoryEdges();
+    const observer = new ResizeObserver(updateHistoryEdges);
+    observer.observe(row);
+    return () => observer.disconnect();
+  }, [carouselHistory.length, updateHistoryEdges]);
+
+  const scrollHistory = (direction) => {
+    const row = historyRowRef.current;
+    row?.scrollBy({ left: direction * row.clientWidth * 0.85 });
+  };
 
   return (
     <div className="min-h-screen bg-background text-gray-100 flex flex-col pb-24 overflow-x-hidden">
@@ -532,134 +556,152 @@ const HomePage = () => {
             </div>
 
             {/* Trượt ngang tối đa 10 phim: cũ nhất bên trái (idx 0), mới nhất bên phải (idx length-1) */}
-            <div className="flex space-x-4 overflow-x-auto overflow-y-visible no-scrollbar snap-x snap-mandatory py-12 px-1 scroll-smooth -my-8">
-              {carouselHistory.map((item, idx) => {
-                const historyCardKey = item.id || item.movieId || `hist-${idx}`;
-                const isFirstCard = idx === 0;
-                const isLastCard = idx === carouselHistory.length - 1;
-                const popupPositionClass = isFirstCard
-                  ? 'left-0 translate-x-0 origin-left'
-                  : isLastCard
-                    ? 'right-0 left-auto translate-x-0 origin-right'
-                    : 'left-1/2 -translate-x-1/2 origin-center';
-                const formattedTitle = formatVietnameseSentenceCase(item.title || 'Phim');
-                const itemSlug = generateSlug(item.title) || item.movieId;
-                const resumeUrl = getResumeWatchUrl(item);
-                const percent = item.duration > 0
-                  ? Math.round(Math.min(100, Math.max(0, (item.currentTime || 0) / item.duration * 100)))
-                  : null;
+            <div className="relative isolate -my-8">
+              {(historyEdges.left || historyEdges.right) && [
+                { side: 'left', direction: -1, label: 'Tua lùi', Icon: RiArrowLeftSLine },
+                { side: 'right', direction: 1, label: 'Tua tới', Icon: RiArrowRightSLine },
+              ].map(({ side, direction, label, Icon }) => (
+                <button
+                  key={side}
+                  type="button"
+                  onClick={() => scrollHistory(direction)}
+                  disabled={!historyEdges[side]}
+                  title={label}
+                  aria-label={label}
+                  className={`absolute top-1/2 z-[60] grid h-11 w-11 -translate-y-1/2 place-items-center rounded-full bg-neon-cyan text-black shadow-lg hover:bg-cyan-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neon-cyan disabled:invisible ${side === 'left' ? 'left-1' : 'right-1'}`}
+                >
+                  <Icon size={25} aria-hidden="true" />
+                </button>
+              ))}
+              <div ref={historyRowRef} onScroll={updateHistoryEdges} className="flex space-x-4 overflow-x-auto overflow-y-visible no-scrollbar snap-x snap-mandatory scroll-px-1 py-12 px-1 motion-safe:scroll-smooth">
+                {carouselHistory.map((item, idx) => {
+                  const historyCardKey = item.id || item.movieId || `hist-${idx}`;
+                  const isFirstCard = idx === 0;
+                  const isLastCard = idx === carouselHistory.length - 1;
+                  const popupPositionClass = isFirstCard
+                    ? 'left-0 translate-x-0 origin-left'
+                    : isLastCard
+                      ? 'right-0 left-auto translate-x-0 origin-right'
+                      : 'left-1/2 -translate-x-1/2 origin-center';
+                  const formattedTitle = formatVietnameseSentenceCase(item.title || 'Phim');
+                  const itemSlug = generateSlug(item.title) || item.movieId;
+                  const resumeUrl = getResumeWatchUrl(item);
+                  const percent = item.duration > 0
+                    ? Math.round(Math.min(100, Math.max(0, (item.currentTime || 0) / item.duration * 100)))
+                    : null;
 
-                return (
-                  <div
-                    key={historyCardKey}
-                    className="snap-start flex-none w-36 sm:w-44 relative group cursor-pointer select-none transition-transform duration-300 hover:scale-105 hover:z-50"
-                  >
-                    {/* Episode badge at top-left */}
-                    <div className="absolute top-2 left-2 z-20 pointer-events-none">
-                      <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-neon-cyan text-black shadow-[0_2px_8px_rgba(0,240,255,0.6)]">
-                        Tập {item.episode || '1'}
-                      </span>
-                    </div>
-
-                    <Link to={resumeUrl} className="block relative w-full aspect-[2/3] rounded-xl overflow-hidden border border-white/10 shadow-xl group-hover:border-neon-cyan/50 transition-colors">
-                      <img
-                        src={item.poster || 'https://images.unsplash.com/photo-1534447677768-be436bb09401?w=200'}
-                        alt={formattedTitle}
-                        onError={(e) => { e.target.src = 'https://images.unsplash.com/photo-1534447677768-be436bb09401?w=200'; }}
-                        className="w-full h-full object-cover"
-                      />
-                      <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-transparent to-transparent opacity-80"></div>
-                      <div className="absolute bottom-2 left-2 right-2 space-y-0.5">
-                        <h4 className="text-xs font-bold text-white truncate">{formattedTitle}</h4>
-                        {item.currentTime > 0 && (
-                          <p className="text-[10px] text-neon-cyan font-bold truncate">⏱️ Đã xem: {item.progressText || `${Math.floor(item.currentTime / 60)}p`}</p>
-                        )}
-                        <p className="text-[10px] text-amber-300 font-mono truncate">🕒 {item.timestamp}</p>
+                  return (
+                    <div
+                      key={historyCardKey}
+                      className="snap-start flex-none w-36 sm:w-44 relative group cursor-pointer select-none transition-transform duration-300 hover:scale-105 hover:z-50"
+                    >
+                      {/* Episode badge at top-left */}
+                      <div className="absolute top-2 left-2 z-20 pointer-events-none">
+                        <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-neon-cyan text-black shadow-[0_2px_8px_rgba(0,240,255,0.6)]">
+                          Tập {item.episode || '1'}
+                        </span>
                       </div>
-                    </Link>
 
-                    {/* HOVER EXPANDED POPUP CARD */}
-                    <div className={`absolute top-1/2 -translate-y-1/2 ${popupPositionClass} w-[220px] sm:w-[260px] md:w-[300px] lg:w-[340px] scale-90 opacity-0 invisible group-hover:scale-100 group-hover:opacity-100 group-hover:visible pointer-events-none group-hover:pointer-events-auto transition-all duration-300 ease-out rounded-xl bg-[#14151a] border border-[#2a2d3a] shadow-[0_20px_50px_rgba(0,0,0,0.95)] overflow-hidden z-50 text-white`}>
-                      <div className="relative w-full aspect-video bg-[#1a1e30] overflow-hidden rounded-t-xl">
+                      <Link to={resumeUrl} className="block relative w-full aspect-[2/3] rounded-xl overflow-hidden border border-white/10 shadow-xl group-hover:border-neon-cyan/50 transition-colors">
                         <img
-                          src={item.banner || item.poster || 'https://images.unsplash.com/photo-1534447677768-be436bb09401?w=600'}
+                          src={item.poster || 'https://images.unsplash.com/photo-1534447677768-be436bb09401?w=200'}
                           alt={formattedTitle}
-                          onError={(e) => { e.target.src = 'https://images.unsplash.com/photo-1534447677768-be436bb09401?w=600'; }}
+                          onError={(e) => { e.target.src = 'https://images.unsplash.com/photo-1534447677768-be436bb09401?w=200'; }}
                           className="w-full h-full object-cover"
                         />
-                        <div className="absolute inset-0 bg-gradient-to-t from-[#14151a] via-[#14151a]/50 to-transparent"></div>
-
-                        <div className="absolute top-2 left-2 z-10 flex flex-wrap items-center gap-1.5">
-                          <span className="px-2 py-0.5 rounded text-[10px] font-black bg-neon-cyan text-black shadow-md">
-                            Đang xem: Tập {item.episode || '1'}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="relative space-y-2.5 px-3.5 pb-3.5 -mt-6 sm:-mt-8">
-                        <h3 className="text-white font-black text-sm sm:text-base truncate drop-shadow-lg">
-                          {formattedTitle}
-                        </h3>
-                        {item.originalTitle && (
-                          <p className="text-amber-400 text-[11px] sm:text-xs truncate drop-shadow-md font-medium">
-                            {item.originalTitle}
-                          </p>
-                        )}
-
-                        <div className="space-y-1 text-[10px] tabular-nums">
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-transparent to-transparent opacity-80"></div>
+                        <div className="absolute bottom-2 left-2 right-2 space-y-0.5">
+                          <h4 className="text-xs font-bold text-white truncate">{formattedTitle}</h4>
                           {item.currentTime > 0 && (
-                            <div className="flex flex-wrap items-center justify-between gap-x-2 text-gray-200">
-                              <span>Đã xem {item.progressText || `${Math.floor(item.currentTime / 60)} phút`}</span>
-                              {percent !== null && <span className="text-neon-cyan font-bold">{percent}%</span>}
-                            </div>
+                            <p className="text-[10px] text-neon-cyan font-bold truncate">⏱️ Đã xem: {item.progressText || `${Math.floor(item.currentTime / 60)}p`}</p>
                           )}
-                          {percent !== null && (
-                            <div
-                              role="progressbar"
-                              aria-label="Tiến độ xem"
-                              aria-valuenow={percent}
-                              className="h-1.5 rounded-full bg-white/15 overflow-hidden"
+                          <p className="text-[10px] text-amber-300 font-mono truncate">🕒 {item.timestamp}</p>
+                        </div>
+                      </Link>
+
+                      {/* HOVER EXPANDED POPUP CARD */}
+                      <div className={`absolute top-1/2 -translate-y-1/2 ${popupPositionClass} w-[220px] sm:w-[260px] md:w-[300px] lg:w-[340px] scale-90 opacity-0 invisible group-hover:scale-100 group-hover:opacity-100 group-hover:visible pointer-events-none group-hover:pointer-events-auto transition-all duration-300 ease-out rounded-xl bg-[#14151a] border border-[#2a2d3a] shadow-[0_20px_50px_rgba(0,0,0,0.95)] overflow-hidden z-50 text-white`}>
+                        <div className="relative w-full aspect-video bg-[#1a1e30] overflow-hidden rounded-t-xl">
+                          <img
+                            src={item.banner || item.poster || 'https://images.unsplash.com/photo-1534447677768-be436bb09401?w=600'}
+                            alt={formattedTitle}
+                            onError={(e) => { e.target.src = 'https://images.unsplash.com/photo-1534447677768-be436bb09401?w=600'; }}
+                            className="w-full h-full object-cover"
+                          />
+                          <div className="absolute inset-0 bg-gradient-to-t from-[#14151a] via-[#14151a]/50 to-transparent"></div>
+
+                          <div className="absolute top-2 left-2 z-10 flex flex-wrap items-center gap-1.5">
+                            <span className="px-2 py-0.5 rounded text-[10px] font-black bg-neon-cyan text-black shadow-md">
+                              Đang xem: Tập {item.episode || '1'}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="relative space-y-2.5 px-3.5 pb-3.5 -mt-6 sm:-mt-8">
+                          <h3 className="text-white font-black text-sm sm:text-base truncate drop-shadow-lg">
+                            {formattedTitle}
+                          </h3>
+                          {item.originalTitle && (
+                            <p className="text-amber-400 text-[11px] sm:text-xs truncate drop-shadow-md font-medium">
+                              {item.originalTitle}
+                            </p>
+                          )}
+
+                          <div className="space-y-1 text-[10px] tabular-nums">
+                            {item.currentTime > 0 && (
+                              <div className="flex flex-wrap items-center justify-between gap-x-2 text-gray-200">
+                                <span>Đã xem {item.progressText || `${Math.floor(item.currentTime / 60)} phút`}</span>
+                                {percent !== null && <span className="text-neon-cyan font-bold">{percent}%</span>}
+                              </div>
+                            )}
+                            {percent !== null && (
+                              <div
+                                role="progressbar"
+                                aria-label="Tiến độ xem"
+                                aria-valuenow={percent}
+                                className="h-1.5 rounded-full bg-white/15 overflow-hidden"
+                              >
+                                <div className="h-full rounded-full bg-neon-cyan" style={{ width: `${percent}%` }} />
+                              </div>
+                            )}
+                            {item.timestamp && <p className="text-gray-300">Lần xem cuối {item.timestamp}</p>}
+                          </div>
+
+                          <div className="flex items-center gap-1.5 sm:gap-2 w-full">
+                            <Link
+                              to={resumeUrl}
+                              className="flex-1 bg-gradient-to-r from-neon-cyan to-blue-500 hover:from-cyan-400 hover:to-blue-400 text-black font-extrabold py-1.5 px-2.5 rounded-lg transition-colors flex justify-center items-center gap-1 shadow-md text-xs"
                             >
-                              <div className="h-full rounded-full bg-neon-cyan" style={{ width: `${percent}%` }} />
-                            </div>
-                          )}
-                          {item.timestamp && <p className="text-gray-300">Lần xem cuối {item.timestamp}</p>}
-                        </div>
+                              <svg className="w-3.5 h-3.5 fill-current flex-shrink-0" viewBox="0 0 24 24"><path d="M8 5v14l11-7z" /></svg>
+                              <span>Xem tiếp</span>
+                            </Link>
 
-                        <div className="flex items-center gap-1.5 sm:gap-2 w-full">
-                          <Link
-                            to={resumeUrl}
-                            className="flex-1 bg-gradient-to-r from-neon-cyan to-blue-500 hover:from-cyan-400 hover:to-blue-400 text-black font-extrabold py-1.5 px-2.5 rounded-lg transition-colors flex justify-center items-center gap-1 shadow-md text-xs"
-                          >
-                            <svg className="w-3.5 h-3.5 fill-current flex-shrink-0" viewBox="0 0 24 24"><path d="M8 5v14l11-7z" /></svg>
-                            <span>Xem tiếp</span>
-                          </Link>
+                            <Link
+                              to={`/movie/${itemSlug}`}
+                              className="border border-gray-600 bg-[#2a2d3a]/60 text-white py-1.5 px-2.5 rounded-lg hover:bg-gray-700 transition-colors flex items-center gap-1 whitespace-nowrap font-medium text-xs cursor-pointer"
+                              title="Xem chi tiết phim"
+                            >
+                              <span className="text-gray-300 text-xs leading-none">ℹ</span> Chi tiết
+                            </Link>
+                          </div>
 
-                          <Link
-                            to={`/movie/${itemSlug}`}
-                            className="border border-gray-600 bg-[#2a2d3a]/60 text-white py-1.5 px-2.5 rounded-lg hover:bg-gray-700 transition-colors flex items-center gap-1 whitespace-nowrap font-medium text-xs cursor-pointer"
-                            title="Xem chi tiết phim"
-                          >
-                            <span className="text-gray-300 text-xs leading-none">ℹ</span> Chi tiết
-                          </Link>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-1 sm:gap-1.5 text-[9px] sm:text-[10px] font-semibold">
-                          <span className="px-1.5 py-0.5 rounded border border-amber-400/80 text-amber-400 bg-amber-400/10">
-                            ★ {item.imdb || '8.0'} IMDb
-                          </span>
-                          <span className="px-1.5 py-0.5 rounded border border-gray-500 bg-gray-800 text-gray-200">
-                            {item.ageRating || 'T16'}
-                          </span>
-                          <span className="px-1.5 py-0.5 rounded bg-gray-800 text-gray-300">
-                            {item.year || '2024'}
-                          </span>
+                          <div className="flex flex-wrap items-center gap-1 sm:gap-1.5 text-[9px] sm:text-[10px] font-semibold">
+                            <span className="px-1.5 py-0.5 rounded border border-amber-400/80 text-amber-400 bg-amber-400/10">
+                              ★ {item.imdb || '8.0'} IMDb
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded border border-gray-500 bg-gray-800 text-gray-200">
+                              {item.ageRating || 'T16'}
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded bg-gray-800 text-gray-300">
+                              {item.year || '2024'}
+                            </span>
+                          </div>
                         </div>
                       </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
             </div>
           </section>
         )}

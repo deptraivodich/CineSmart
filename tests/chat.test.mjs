@@ -94,6 +94,33 @@ test('full mapped catalogue count survives the 15-film AI shortlist and ignores 
   assert.ok(!legacy.reply.includes('15 phim'));
 });
 
+test('episode questions resolve a misspelled title and the requested season without counting the catalogue', async () => {
+  const catalogue = [
+    { id: 'clover-1', title: 'Thế giới phép thuật', originalTitle: 'Black Clover', episodeCurrent: 'Hoàn tất (170/170)' },
+    { id: 'clover-2', title: 'Thế giới phép thuật (phần 2)', originalTitle: 'Black Clover (Season 2)', episodeCurrent: 'Tập 12', totalEpisodes: '24 tập',
+      episodes: [{ name: '1', url: '/first.m3u8' }, { name: '2', url: '/second.m3u8' }, { name: '02', url: '/duplicate.m3u8' }] },
+  ];
+  for (const message of [
+    'black clove phần 2 bao nhiêu tập rồi',
+    'Thế giới phép thuật phần 2 đã chiếu tới tập mấy?',
+    'Bao nhiêu tập của Black Clover season 2?',
+  ]) {
+    const context = buildChatContext(message, catalogue);
+    let calledAI = false;
+    const result = await replyToChat(context, { cloudTotal: 634, apiKey: 'test-key', fetchImpl: () => { calledAI = true; } });
+    assert.equal(calledAI, false);
+    assert.match(result.reply, /Thế giới phép thuật \(phần 2\)/);
+    assert.match(result.reply, /đến tập 12/);
+    assert.match(result.reply, /2 tập có thể xem/);
+    assert.match(result.reply, /Tổng số tập theo dữ liệu kho là 24/);
+    assert.doesNotMatch(result.reply, /634|170|m3u8/);
+  }
+  const unavailable = buildChatContext('black clover phần 3 bao nhiêu tập rồi', catalogue);
+  assert.match((await replyToChat(unavailable, { cloudTotal: 634 })).reply, /chưa tìm được đúng phim hoặc phần/);
+  const unclear = buildChatContext('Có bao nhiêu tập?', catalogue);
+  assert.match((await replyToChat(unclear)).reply, /của phim nào/);
+});
+
 test('genre recommendations return five unique matches, all two scarce matches, or no unrelated films', async () => {
   const catalogue = [
     ...Array.from({ length: 12 }, (_, index) => ({ id: `action-${index}`, title: `Action Film ${index}`, genres: [index % 2 ? 'Action' : 'Hành Động'] })),
