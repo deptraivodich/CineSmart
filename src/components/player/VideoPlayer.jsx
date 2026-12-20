@@ -102,34 +102,47 @@ const VideoPlayer = forwardRef(({
     let pendingSwitch = null;
     let switchTimer;
     let originalLevel = -1;
-    const qualityMenu = upscaledUrl && document.createElement('details');
-    if (qualityMenu) {
-      qualityMenu.className = 'relative';
-      qualityMenu.innerHTML = `
+    let browserJob = null;
+    let browserReady = false;
+    let browserTimer;
+    let browserAfterSwitch = false;
+    const allowOriginalCors = /^https:\/\/upload\.wikimedia\.org\//i.test(url);
+    const qualityMenu = document.createElement('details');
+    qualityMenu.className = 'relative';
+    qualityMenu.innerHTML = `
         <summary aria-label="Chất lượng: Gốc" class="art-icon !w-auto list-none px-1.5 text-xs font-bold text-white hover:text-red-500 [&::-webkit-details-marker]:hidden">Gốc</summary>
         <div class="absolute bottom-full right-0 z-10 mb-1 min-w-max rounded bg-black/90 p-1 text-xs text-white shadow-lg">
           <button type="button" data-source="original" aria-pressed="true" class="block w-full rounded px-3 py-2 text-left hover:bg-white/15 aria-pressed:text-red-400 disabled:opacity-50">Gốc (mặc định)</button>
-          <button type="button" data-source="enhanced" aria-pressed="false" class="block w-full rounded px-3 py-2 text-left hover:bg-white/15 aria-pressed:text-red-400 disabled:opacity-50">1080p Lanczos</button>
+          <button type="button" data-source="browser" aria-pressed="false" class="block w-full rounded px-3 py-2 text-left hover:bg-white/15 aria-pressed:text-red-400 disabled:opacity-50">1080p Lanczos</button>
+          ${upscaledUrl ? '<button type="button" data-source="file" aria-pressed="false" class="block w-full rounded px-3 py-2 text-left hover:bg-white/15 aria-pressed:text-red-400 disabled:opacity-50">1080p (bản có sẵn)</button>' : ''}
         </div>
-      `;
-      qualityMenu.addEventListener('click', event => {
+    `;
+    qualityMenu.addEventListener('click', event => {
+      event.stopPropagation();
+      const choice = event.target.closest('button[data-source]');
+      if (!choice || pendingSwitch) return;
+      closeQualityMenu();
+      const mode = choice.dataset.source;
+      const nextUrl = mode === 'file' ? upscaledUrl : url;
+      if (nextUrl !== activeUrl) {
+        browserAfterSwitch = mode === 'browser';
+        switchSource(nextUrl);
+      } else if (mode === 'browser') {
+        enableBrowserLanczos();
+      } else {
+        stopBrowserLanczos();
+        syncQualityMenu();
+      }
+    });
+    qualityMenu.addEventListener('focusout', event => {
+      if (!qualityMenu.contains(event.relatedTarget)) qualityMenu.open = false;
+    });
+    qualityMenu.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && qualityMenu.open) {
         event.stopPropagation();
-        const choice = event.target.closest('button[data-source]');
-        if (!choice || pendingSwitch) return;
-        const nextUrl = choice.dataset.source === 'original' ? url : upscaledUrl;
         closeQualityMenu();
-        if (nextUrl !== activeUrl) switchSource(nextUrl);
-      });
-      qualityMenu.addEventListener('focusout', event => {
-        if (!qualityMenu.contains(event.relatedTarget)) qualityMenu.open = false;
-      });
-      qualityMenu.addEventListener('keydown', event => {
-        if (event.key === 'Escape' && qualityMenu.open) {
-          event.stopPropagation();
-          closeQualityMenu();
-        }
-      });
-    }
+      }
+    });
 
     // Initialize Artplayer with Neon Red Theme and Custom Controls
     const art = new Artplayer({
@@ -138,6 +151,7 @@ const VideoPlayer = forwardRef(({
       poster: poster || '',
       title: title,
       type: streamType(url),
+      moreVideoAttr: allowOriginalCors ? { crossOrigin: 'anonymous' } : {},
       volume: 0.8,
       isLive: false,
       muted: false,
@@ -162,12 +176,12 @@ const VideoPlayer = forwardRef(({
       
       // Custom Controls for -10s and +10s
       controls: [
-        ...(qualityMenu ? [{
+        {
           name: 'upscaled-quality',
           position: 'right',
           index: 3,
           html: qualityMenu,
-        }] : []),
+        },
         {
           name: 'rewind-10',
           position: 'left',
@@ -344,18 +358,65 @@ const VideoPlayer = forwardRef(({
       qualityMenu.querySelector('summary').focus();
     };
     const syncQualityMenu = () => {
-      const enhanced = activeUrl === upscaledUrl;
+      const selected = browserJob ? 'browser' : activeUrl === url ? 'original' : 'file';
+      const loading = Boolean(pendingSwitch || (browserJob && !browserReady));
       const summary = qualityMenu.querySelector('summary');
-      const label = pendingSwitch ? 'Đang tải' : enhanced ? '1080p' : 'Gốc';
+      const label = loading ? 'Đang tải' : selected === 'original' ? 'Gốc' : '1080p';
       summary.textContent = label;
       summary.setAttribute('aria-label', `Chất lượng: ${label}`);
-      qualityMenu.setAttribute('aria-busy', String(Boolean(pendingSwitch)));
+      qualityMenu.setAttribute('aria-busy', String(loading));
       for (const button of qualityMenu.querySelectorAll('button')) {
-        button.disabled = Boolean(pendingSwitch);
-        button.setAttribute('aria-pressed', String(enhanced === (button.dataset.source === 'enhanced')));
+        button.disabled = Boolean(pendingSwitch || (loading && button.dataset.source === 'browser'));
+        button.setAttribute('aria-pressed', String(selected === button.dataset.source));
       }
     };
+    const stopBrowserLanczos = () => {
+      clearTimeout(browserTimer);
+      browserJob?.abort();
+      browserJob = null;
+      browserReady = false;
+    };
+    const enableBrowserLanczos = async () => {
+      if (browserJob) return;
+      if (document.pictureInPictureElement === video || video.webkitDisplayingFullscreen) {
+        art.notice.show = 'Lanczos dùng được trong khung phát trên trang.';
+        return;
+      }
+      const job = new AbortController();
+      browserJob = job;
+      syncQualityMenu();
+      const fallBack = error => {
+        if (browserJob !== job) return;
+        stopBrowserLanczos();
+        syncQualityMenu();
+        art.notice.show = error?.code === 'SOURCE_FULL_HD'
+          ? 'Nguồn hiện tại đã phù hợp khung 1080p.'
+          : 'Không bật được Lanczos trên trình duyệt. Đang dùng nguồn gốc.';
+      };
+      browserTimer = setTimeout(fallBack, QUALITY_SWITCH_TIMEOUT);
+      try {
+        const { startLanczos } = await import('./lanczosVideo.js');
+        if (job.signal.aborted) return;
+        startLanczos(video, {
+          signal: job.signal,
+          onReady: () => {
+            clearTimeout(browserTimer);
+            browserReady = true;
+            syncQualityMenu();
+          },
+          onError: fallBack,
+        });
+      } catch (error) {
+        fallBack(error);
+      }
+    };
+    const handleNativeVideoMode = () => {
+      if (!browserJob) return;
+      stopBrowserLanczos();
+      syncQualityMenu();
+    };
     const switchSource = (nextUrl, position = playbackState()) => {
+      stopBrowserLanczos();
       if (!pendingSwitch) flushProgress();
       clearTimeout(switchTimer);
       pendingSwitch = position;
@@ -368,6 +429,8 @@ const VideoPlayer = forwardRef(({
         previousHls.destroy();
       }
       if (art.setting.find('quality')) art.setting.remove('quality');
+      if (allowOriginalCors && nextUrl === url) video.crossOrigin = 'anonymous';
+      else video.removeAttribute('crossorigin');
       art.type = streamType(nextUrl);
       art.url = nextUrl;
       switchTimer = setTimeout(() => {
@@ -375,6 +438,7 @@ const VideoPlayer = forwardRef(({
           fallbackToOriginal();
         } else {
           pendingSwitch = null;
+          browserAfterSwitch = false;
           syncQualityMenu();
           art.notice.show = 'Nguồn gốc đang tải chậm. Vui lòng thử lại.';
         }
@@ -404,6 +468,10 @@ const VideoPlayer = forwardRef(({
       syncQualityMenu();
       if (pendingStartRef.current !== null) applyPendingStart();
       else if (playing) video.play().catch(() => {});
+      if (browserAfterSwitch) {
+        browserAfterSwitch = false;
+        enableBrowserLanczos();
+      }
     };
     const applyPendingStart = () => {
       const seconds = pendingStartRef.current;
@@ -416,11 +484,11 @@ const VideoPlayer = forwardRef(({
     applyPendingStartRef.current = applyPendingStart;
     video.addEventListener('loadedmetadata', applyPendingStart);
     applyPendingStart();
-    if (qualityMenu) {
-      video.addEventListener('loadedmetadata', restoreQualityPosition);
-      video.addEventListener('canplay', finishQualitySwitch);
-      video.addEventListener('error', handleSourceError, true);
-    }
+    video.addEventListener('loadedmetadata', restoreQualityPosition);
+    video.addEventListener('canplay', finishQualitySwitch);
+    video.addEventListener('error', handleSourceError, true);
+    video.addEventListener('enterpictureinpicture', handleNativeVideoMode);
+    video.addEventListener('webkitbeginfullscreen', handleNativeVideoMode);
 
     let hasPlayed = false;
     const flushProgress = () => {
@@ -467,10 +535,13 @@ const VideoPlayer = forwardRef(({
     return () => {
       flushProgress();
       clearTimeout(switchTimer);
+      stopBrowserLanczos();
       video.removeEventListener('loadedmetadata', applyPendingStart);
       video.removeEventListener('loadedmetadata', restoreQualityPosition);
       video.removeEventListener('canplay', finishQualitySwitch);
       video.removeEventListener('error', handleSourceError, true);
+      video.removeEventListener('enterpictureinpicture', handleNativeVideoMode);
+      video.removeEventListener('webkitbeginfullscreen', handleNativeVideoMode);
       window.removeEventListener('pagehide', flushProgress);
       window.removeEventListener('keydown', handleKeyDown, { capture: true });
       const previousHls = hlsInstanceRef.current;
