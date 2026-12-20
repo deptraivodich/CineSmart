@@ -130,6 +130,9 @@ const WatchPage = () => {
 
   const activeStreamUrl = activeEpisodeObj?.url || activeEpisodeObj?.m3u8Url || currentMovie?.m3u8Url || 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8';
   const sourceUrl = String(activeStreamUrl).trim();
+  const attribution = currentMovie?.sourceAttribution;
+  const hasAttribution = typeof attribution?.credit === 'string'
+    && validStream(attribution.sourceUrl) && validStream(attribution.licenseUrl);
   const upscaledSource = Array.isArray(currentMovie?.upscaledSources)
     ? currentMovie.upscaledSources.find(source => source?.sourceUrl === sourceUrl)
     : null;
@@ -417,11 +420,19 @@ const WatchPage = () => {
                 </span>
               </h1>
               <p className="text-gray-300 text-xs sm:text-sm font-medium break-words">
-                {originalTitle ? `${originalTitle} • ` : ''}Nguồn: KKPhim Luồng M3U8 Trực Tiếp • {quality}
+                {originalTitle ? `${originalTitle} • ` : ''}{hasAttribution ? (attribution.sourceName || 'Nguồn phim') : 'Nguồn: KKPhim Luồng M3U8 Trực Tiếp'} • {quality}
               </p>
               <p className="text-gray-200/90 text-sm leading-relaxed break-words">
                 {description ? String(description).replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim() : 'Chưa có mô tả nội dung cho phim này.'}
               </p>
+              {hasAttribution && (
+                <p className="text-gray-300 text-xs leading-relaxed break-words">
+                  {attribution.credit}{' · '}
+                  <a href={attribution.sourceUrl} className="underline underline-offset-2">Tác phẩm gốc</a>{' · '}
+                  <a href={attribution.licenseUrl} className="underline underline-offset-2">{attribution.licenseName || 'Giấy phép'}</a>
+                  {attribution.changes && ` · ${attribution.changes}`}
+                </p>
+              )}
               <div className="pt-1 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-gray-300 font-semibold">
                 {imdb && Number(imdb) > 0 && (
                   <span className="inline-flex items-center gap-1 text-amber-300">
