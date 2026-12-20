@@ -14,6 +14,7 @@ import {
 } from '../../services/historyService';
 import { formatVietnameseSentenceCase, extractCleanEpisodeNumber, formatEpisodeTitle, deduplicateEpisodes, resolveEpisodeNavigation } from '../../utils/textUtils';
 import { isFeatureMovie, getRelatedMovies } from '../../utils/movieFormat.js';
+import { validStream } from '../../utils/movieImport.js';
 import { generateSlug } from '../../utils/slugUtils';
 import { trackEvent } from '../../services/telemetryService';
 import { recordMovieView, getMovieStats, toggleMovieLike } from '../../services/interactionService';
@@ -128,6 +129,14 @@ const WatchPage = () => {
   } = resolveEpisodeNavigation(episodes, episodeParam);
 
   const activeStreamUrl = activeEpisodeObj?.url || activeEpisodeObj?.m3u8Url || currentMovie?.m3u8Url || 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8';
+  const sourceUrl = String(activeStreamUrl).trim();
+  const upscaledSource = Array.isArray(currentMovie?.upscaledSources)
+    ? currentMovie.upscaledSources.find(source => source?.sourceUrl === sourceUrl)
+    : null;
+  const enhancedUrl = typeof upscaledSource?.url === 'string' ? upscaledSource.url.trim() : '';
+  const upscaledUrl = enhancedUrl !== sourceUrl && validStream(enhancedUrl)
+    ? enhancedUrl
+    : undefined;
   const formattedTitle = formatVietnameseSentenceCase(currentMovie?.title || 'Phim mới');
   const isMovie = episodes.length <= 1 && isFeatureMovie(currentMovie);
   const episodeLabel = isMovie ? 'Full' : formatEpisodeTitle(currentEpName);
@@ -333,6 +342,7 @@ const WatchPage = () => {
             key={JSON.stringify([authLoading, username, activeId, currentEpName, resolvedServerName, activeStreamUrl])}
             ref={playerRef}
             url={activeStreamUrl}
+            upscaledUrl={upscaledUrl}
             title={`${formattedTitle} - ${episodeLabel} (${quality})`}
             poster={banner || poster}
             onTimeUpdate={handleTimeUpdate}

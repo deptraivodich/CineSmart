@@ -2,6 +2,9 @@ import React, { useEffect, useRef, useImperativeHandle, forwardRef } from 'react
 import Artplayer from 'artplayer';
 import Hls from 'hls.js';
 
+const streamType = (url) => url?.toLowerCase().includes('.m3u8') ? 'm3u8' : 'auto';
+const QUALITY_SWITCH_TIMEOUT = 15000;
+
 /**
  * Phase 2: VideoPlayer Component (Artplayer + Hls.js)
  * High-performance .m3u8 stream player for KKPhim streaming sources.
@@ -14,6 +17,7 @@ import Hls from 'hls.js';
  */
 const VideoPlayer = forwardRef(({ 
   url, 
+  upscaledUrl,
   poster, 
   title = "KKPhim Stream", 
   autoPlay = false,
@@ -94,7 +98,38 @@ const VideoPlayer = forwardRef(({
       hlsInstanceRef.current.destroy();
     }
 
-    const isM3U8 = url?.endsWith('.m3u8') || url?.includes('.m3u8');
+    let activeUrl = url;
+    let pendingSwitch = null;
+    let switchTimer;
+    let originalLevel = -1;
+    const qualityMenu = upscaledUrl && document.createElement('details');
+    if (qualityMenu) {
+      qualityMenu.className = 'relative';
+      qualityMenu.innerHTML = `
+        <summary aria-label="Chất lượng: Gốc" class="art-icon !w-auto list-none px-1.5 text-xs font-bold text-white hover:text-red-500 [&::-webkit-details-marker]:hidden">Gốc</summary>
+        <div class="absolute bottom-full right-0 z-10 mb-1 min-w-max rounded bg-black/90 p-1 text-xs text-white shadow-lg">
+          <button type="button" data-source="original" aria-pressed="true" class="block w-full rounded px-3 py-2 text-left hover:bg-white/15 aria-pressed:text-red-400 disabled:opacity-50">Gốc (mặc định)</button>
+          <button type="button" data-source="enhanced" aria-pressed="false" class="block w-full rounded px-3 py-2 text-left hover:bg-white/15 aria-pressed:text-red-400 disabled:opacity-50">1080p Lanczos</button>
+        </div>
+      `;
+      qualityMenu.addEventListener('click', event => {
+        event.stopPropagation();
+        const choice = event.target.closest('button[data-source]');
+        if (!choice || pendingSwitch) return;
+        const nextUrl = choice.dataset.source === 'original' ? url : upscaledUrl;
+        closeQualityMenu();
+        if (nextUrl !== activeUrl) switchSource(nextUrl);
+      });
+      qualityMenu.addEventListener('focusout', event => {
+        if (!qualityMenu.contains(event.relatedTarget)) qualityMenu.open = false;
+      });
+      qualityMenu.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && qualityMenu.open) {
+          event.stopPropagation();
+          closeQualityMenu();
+        }
+      });
+    }
 
     // Initialize Artplayer with Neon Red Theme and Custom Controls
     const art = new Artplayer({
@@ -102,7 +137,7 @@ const VideoPlayer = forwardRef(({
       url: url,
       poster: poster || '',
       title: title,
-      type: isM3U8 ? 'm3u8' : 'auto',
+      type: streamType(url),
       volume: 0.8,
       isLive: false,
       muted: false,
@@ -127,6 +162,12 @@ const VideoPlayer = forwardRef(({
       
       // Custom Controls for -10s and +10s
       controls: [
+        ...(qualityMenu ? [{
+          name: 'upscaled-quality',
+          position: 'right',
+          index: 3,
+          html: qualityMenu,
+        }] : []),
         {
           name: 'rewind-10',
           position: 'left',
@@ -200,6 +241,7 @@ const VideoPlayer = forwardRef(({
       // Custom Hls.js loader integration
       customType: {
         m3u8: function (video, videoUrl) {
+          if (videoUrl !== activeUrl) return;
           if (Hls.isSupported()) {
             if (hlsInstanceRef.current) {
               hlsInstanceRef.current.destroy();
@@ -217,12 +259,15 @@ const VideoPlayer = forwardRef(({
 
             // Extract Quality Levels dynamically from m3u8 manifest
             hls.on(Hls.Events.MANIFEST_PARSED, function (event, data) {
+              if (hlsInstanceRef.current !== hls) return;
               const levels = data.levels;
               if (levels && levels.length > 0) {
+                const selectedLevel = videoUrl === url && originalLevel < levels.length ? originalLevel : -1;
+                if (selectedLevel >= 0) hls.currentLevel = selectedLevel;
                 const qualityList = levels.map((level, index) => {
                   const height = level.height || 'Unknown';
                   return {
-                    default: index === hls.currentLevel,
+                    default: index === selectedLevel,
                     html: `${height}p`,
                     level: index,
                   };
@@ -230,22 +275,24 @@ const VideoPlayer = forwardRef(({
 
                 // Add 'Auto' quality option
                 qualityList.unshift({
-                  default: true,
+                  default: selectedLevel === -1,
                   html: 'Tự động (Auto)',
                   level: -1,
                 });
 
                 // Update Artplayer Quality Setting menu
+                if (art.setting.find('quality')) art.setting.remove('quality');
                 art.setting.add({
                   name: 'quality',
                   html: 'Chất lượng',
-                  tooltip: 'Tự động',
+                  tooltip: qualityList.find(item => item.default).html,
                   selector: qualityList.map((q) => ({
                     default: q.default,
                     html: q.html,
                     level: q.level,
                   })),
                   onSelect: function (item) {
+                    if (videoUrl === url) originalLevel = item.level;
                     hls.currentLevel = item.level;
                     return item.html;
                   },
@@ -255,7 +302,12 @@ const VideoPlayer = forwardRef(({
 
             // Error Recovery logic
             hls.on(Hls.Events.ERROR, function (event, data) {
+              if (hlsInstanceRef.current !== hls) return;
               if (data.fatal) {
+                if (videoUrl !== url) {
+                  fallbackToOriginal();
+                  return;
+                }
                 switch (data.type) {
                   case Hls.ErrorTypes.NETWORK_ERROR:
                     console.warn('Hls Network error, attempting recovery...');
@@ -282,9 +334,80 @@ const VideoPlayer = forwardRef(({
     });
 
     const video = art.video;
+    const playbackState = () => ({
+      time: video.currentTime,
+      playing: !video.paused && !video.ended,
+      rate: video.playbackRate,
+    });
+    const closeQualityMenu = () => {
+      qualityMenu.open = false;
+      qualityMenu.querySelector('summary').focus();
+    };
+    const syncQualityMenu = () => {
+      const enhanced = activeUrl === upscaledUrl;
+      const summary = qualityMenu.querySelector('summary');
+      const label = pendingSwitch ? 'Đang tải' : enhanced ? '1080p' : 'Gốc';
+      summary.textContent = label;
+      summary.setAttribute('aria-label', `Chất lượng: ${label}`);
+      qualityMenu.setAttribute('aria-busy', String(Boolean(pendingSwitch)));
+      for (const button of qualityMenu.querySelectorAll('button')) {
+        button.disabled = Boolean(pendingSwitch);
+        button.setAttribute('aria-pressed', String(enhanced === (button.dataset.source === 'enhanced')));
+      }
+    };
+    const switchSource = (nextUrl, position = playbackState()) => {
+      if (!pendingSwitch) flushProgress();
+      clearTimeout(switchTimer);
+      pendingSwitch = position;
+      activeUrl = nextUrl;
+      syncQualityMenu();
+      video.pause();
+      if (hlsInstanceRef.current) {
+        const previousHls = hlsInstanceRef.current;
+        hlsInstanceRef.current = null;
+        previousHls.destroy();
+      }
+      if (art.setting.find('quality')) art.setting.remove('quality');
+      art.type = streamType(nextUrl);
+      art.url = nextUrl;
+      switchTimer = setTimeout(() => {
+        if (activeUrl === upscaledUrl) {
+          fallbackToOriginal();
+        } else {
+          pendingSwitch = null;
+          syncQualityMenu();
+          art.notice.show = 'Nguồn gốc đang tải chậm. Vui lòng thử lại.';
+        }
+      }, QUALITY_SWITCH_TIMEOUT);
+    };
+    const fallbackToOriginal = () => {
+      switchSource(url, pendingSwitch || playbackState());
+      art.notice.show = 'Không tải được 1080p Lanczos. Đã chuyển về nguồn gốc.';
+    };
+    const handleSourceError = (event) => {
+      if (activeUrl !== upscaledUrl) return;
+      // Artplayer would otherwise retry the failed source after the fallback.
+      event.stopImmediatePropagation();
+      fallbackToOriginal();
+    };
+    const restoreQualityPosition = () => {
+      if (!pendingSwitch) return;
+      const { time, rate } = pendingSwitch;
+      video.currentTime = Number.isFinite(video.duration) ? Math.min(time, video.duration) : time;
+      video.playbackRate = rate;
+    };
+    const finishQualitySwitch = () => {
+      if (!pendingSwitch) return;
+      const { playing } = pendingSwitch;
+      clearTimeout(switchTimer);
+      pendingSwitch = null;
+      syncQualityMenu();
+      if (pendingStartRef.current !== null) applyPendingStart();
+      else if (playing) video.play().catch(() => {});
+    };
     const applyPendingStart = () => {
       const seconds = pendingStartRef.current;
-      if (seconds === null || video.readyState === 0) return;
+      if (seconds === null || pendingSwitch || video.readyState === 0) return;
       pendingStartRef.current = null;
       video.currentTime = Number.isFinite(video.duration) ? Math.min(seconds, video.duration) : seconds;
       // The browser may require a manual Play click. Keep the restored position in that case.
@@ -293,10 +416,15 @@ const VideoPlayer = forwardRef(({
     applyPendingStartRef.current = applyPendingStart;
     video.addEventListener('loadedmetadata', applyPendingStart);
     applyPendingStart();
+    if (qualityMenu) {
+      video.addEventListener('loadedmetadata', restoreQualityPosition);
+      video.addEventListener('canplay', finishQualitySwitch);
+      video.addEventListener('error', handleSourceError, true);
+    }
 
     let hasPlayed = false;
     const flushProgress = () => {
-      if (hasPlayed) onTimeUpdate?.(video.currentTime, video.duration, true);
+      if (hasPlayed && !pendingSwitch) onTimeUpdate?.(video.currentTime, video.duration, true);
     };
     window.addEventListener('pagehide', flushProgress);
 
@@ -308,13 +436,13 @@ const VideoPlayer = forwardRef(({
     });
 
     art.on('video:timeupdate', () => {
-      if (hasPlayed && onTimeUpdate && typeof art.currentTime === 'number') {
+      if (hasPlayed && !pendingSwitch && onTimeUpdate && typeof art.currentTime === 'number') {
         onTimeUpdate(art.currentTime, art.duration || 0);
       }
     });
 
     art.on('video:pause', () => {
-      if (onPause && typeof art.currentTime === 'number') {
+      if (!pendingSwitch && onPause && typeof art.currentTime === 'number') {
         onPause(art.currentTime);
       }
       flushProgress();
@@ -338,18 +466,21 @@ const VideoPlayer = forwardRef(({
 
     return () => {
       flushProgress();
+      clearTimeout(switchTimer);
       video.removeEventListener('loadedmetadata', applyPendingStart);
+      video.removeEventListener('loadedmetadata', restoreQualityPosition);
+      video.removeEventListener('canplay', finishQualitySwitch);
+      video.removeEventListener('error', handleSourceError, true);
       window.removeEventListener('pagehide', flushProgress);
       window.removeEventListener('keydown', handleKeyDown, { capture: true });
+      const previousHls = hlsInstanceRef.current;
+      hlsInstanceRef.current = null;
+      previousHls?.destroy();
       art.destroy(true);
       artInstanceRef.current = null;
       applyPendingStartRef.current = null;
-      if (hlsInstanceRef.current) {
-        hlsInstanceRef.current.destroy();
-        hlsInstanceRef.current = null;
-      }
     };
-  }, [url, poster, autoPlay]);
+  }, [url, upscaledUrl, poster, autoPlay]);
 
   return (
     <div className={`relative w-full aspect-video rounded-2xl overflow-hidden shadow-2xl bg-black border border-glass-border ${className}`}>

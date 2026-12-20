@@ -8,6 +8,7 @@
     "build": "vite build",
     "lint": "eslint .",
     "preview": "vite preview",
+    "video:1080p": "node scripts/upscaleLanczos.mjs",
     "test:crawler": "node --test tests/*.test.mjs",
     "crawl:anime": "node scripts/crawlDailyAnime.mjs",
     "check:anime-source": "node scripts/checkAnimeSource.mjs",

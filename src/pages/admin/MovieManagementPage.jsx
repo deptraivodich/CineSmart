@@ -3,11 +3,13 @@ import { Link } from 'react-router-dom';
 import { getMovies, addMovie, updateMovie, deleteMovie, syncAllLocalMoviesToCloud } from '../../services/movieService';
 import { runAutoUpdate } from '../../services/autoCrawlService';
 import MagicImport from '../../components/admin/MagicImport';
+import EpisodeQualityEditor from '../../components/admin/EpisodeQualityEditor';
 import HomepageCMS from '../../components/admin/HomepageCMS';
 import AutoSyncModal from '../../components/admin/AutoSyncModal';
 import dragonLogo from '../../assets/dragon-logo.png';
 import { ANIME_GENRES } from '../../components/common/Navbar';
 import { createMalGenreLookup, mapGenresToMal, isMalGenreList } from '../../utils/malGenres';
+import { validStream } from '../../utils/movieImport.js';
 import { formatVietnameseSentenceCase, extractCleanEpisodeNumber, formatEpisodeTitle, deduplicateEpisodes } from '../../utils/textUtils';
 
 /**
@@ -346,6 +348,7 @@ const MovieManagementPage = ({ readOnly = false }) => {
 
     const dedupedEps = deduplicateEpisodes(rawEps);
     const eps = dedupedEps.map((ep, idx) => ({
+      ...ep,
       name: String(ep?.name || ep?.number || (idx + 1)),
       url: String(ep?.url || ep?.m3u8Url || '')
     }));
@@ -411,6 +414,17 @@ const MovieManagementPage = ({ readOnly = false }) => {
     if (readOnly) return;
     if (!editingMovie) return;
 
+    const upscaledSources = Array.isArray(editingMovie.upscaledSources)
+      ? editingMovie.upscaledSources.filter(source => typeof source?.url === 'string' && source.url.trim()).map(source => ({
+        sourceUrl: source.sourceUrl,
+        url: source.url.trim(),
+      }))
+      : undefined;
+    if (upscaledSources?.some(source => !validStream(source.url) || source.url === source.sourceUrl)) {
+      showToast('error', 'Link 1080p phải là URL HTTP/HTTPS và khác link nguồn gốc.');
+      return;
+    }
+
     const genreList = getGenresArray(editingMovie);
     const cleanedEpisodes = (editingMovie.episodes || []).filter(ep => ep && ep.url && ep.url.trim());
     const dedupedEpisodes = deduplicateEpisodes(cleanedEpisodes);
@@ -420,6 +434,7 @@ const MovieManagementPage = ({ readOnly = false }) => {
 
     const updatePayload = {
       ...editingMovie,
+      ...(upscaledSources ? { upscaledSources } : {}),
       title: formattedTitle,
       director: editingMovie.director || '',
       status: editingMovie.status || 'ongoing',
@@ -1155,6 +1170,10 @@ const MovieManagementPage = ({ readOnly = false }) => {
                     <p className="text-center text-xs text-gray-500 py-3">Chưa có tập phim nào. Nhấn "+ Thêm Tập Mới" để thêm tập.</p>
                   )}
                 </div>
+                <EpisodeQualityEditor
+                  movie={editingMovie}
+                  onChange={upscaledSources => setEditingMovie(movie => ({ ...movie, upscaledSources }))}
+                />
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
