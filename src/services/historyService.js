@@ -114,15 +114,14 @@ export function recordWatchHistory(username, movie, episode = '1', server = '') 
     currentTime: Math.floor(finalCurrentTime),
     duration: Math.floor(finalDuration),
     progressText: progressText,
-    timestamp: (sameStream && existing.timestamp) || timestamp,
-    watchedAt: (sameStream && existing.watchedAt) || watchedAt
+    timestamp,
+    watchedAt
   };
 
   if (existingIndex >= 0) {
-    historyList[existingIndex] = historyEntry;
-  } else {
-    historyList.push(historyEntry);
+    historyList.splice(existingIndex, 1);
   }
+  historyList.unshift(historyEntry);
 
   saveAllHistoryToStorage(historyList);
 }

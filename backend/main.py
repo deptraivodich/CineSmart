@@ -1387,16 +1387,43 @@ async def fetch_movie_detail(client: httpx.AsyncClient, slug: str) -> Optional[d
     """
     Gọi API lấy chi tiết 1 phim bất đồng bộ. Bao bọc try/catch để 1 phim lỗi không làm chết cả list!
     """
+    if not isinstance(slug, str) or len(slug) > 180 or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", slug):
+        return None
     url = f"{PHIM_API_SINGLE_BASE.rstrip('/')}/{slug}"
     try:
         res = await client.get(url, timeout=12.0)
         if res.status_code == 200:
             data = res.json()
-            if data and data.get('status'):
+            if data and data.get('status') and (data.get('movie') or {}).get('slug') == slug:
+                try:
+                    gallery = await client.get(f"{PHIM_API_LIST_BASE}/phim/{slug}/images", timeout=5.0, follow_redirects=False)
+                    if gallery.status_code == 200:
+                        data['gallery'] = gallery.json()
+                except (httpx.HTTPError, ValueError):
+                    pass
                 return data
     except Exception as e:
         logger.warning(f"⚠️ Lỗi khi cào phim '{slug}': {e}")
     return None
+
+
+def select_phim_api_backdrop(data: dict) -> str:
+    gallery = data.get('gallery')
+    if not isinstance(gallery, dict) or gallery.get('success') is not True:
+        return ''
+    gallery_data = gallery.get('data')
+    if not isinstance(gallery_data, dict) or gallery_data.get('slug') != data['movie'].get('slug'):
+        return ''
+    images = gallery_data.get('images')
+    if not isinstance(images, list):
+        return ''
+    for image in images:
+        if isinstance(image, dict) and image.get('type') == 'backdrop':
+            width, height, path = image.get('width'), image.get('height'), image.get('file_path')
+            if (isinstance(width, (int, float)) and isinstance(height, (int, float)) and width > height > 0
+                    and isinstance(path, str) and re.fullmatch(r'/[a-z0-9_-]+\.(?:jpe?g|png|webp)', path, re.I)):
+                return 'https://image.tmdb.org/t/p/w1280' + path
+    return ''
 
 
 def convert_movie_data_to_tsv_rows(data: dict) -> List[str]:
@@ -1412,10 +1439,13 @@ def convert_movie_data_to_tsv_rows(data: dict) -> List[str]:
     original_title = movie.get('origin_name', '')
     year = str(movie.get('year', '2026'))
 
-    # Xử lý Ảnh bìa (Ưu tiên poster_url - ảnh dọc, fallback về thumb_url - ảnh ngang)
     poster_url = movie.get('poster_url', '') or movie.get('thumb_url', '')
-    if poster_url and not poster_url.startswith('http'): #ảnh poster
-        poster_url = f"https://phimimg.com/{poster_url}"
+    if poster_url and not poster_url.startswith('http'):
+        poster_url = f"https://phimimg.com/{poster_url.lstrip('/')}"
+    thumb_url = movie.get('thumb_url') or ''
+    if thumb_url and not thumb_url.startswith('http'):
+        thumb_url = f"https://phimimg.com/{thumb_url.lstrip('/')}"
+    banner_url = select_phim_api_backdrop(data) or (thumb_url if not movie.get('poster_url') or thumb_url != poster_url else '')
 
     # Xử lý điểm IMDb / TMDB
     imdb_data = movie.get('imdb', {}) or {}
@@ -1465,13 +1495,10 @@ def convert_movie_data_to_tsv_rows(data: dict) -> List[str]:
         else:
             ep_num = str(raw_ep_name)
 
-        # Dòng 1 (Tập 1): Full metadata theo thứ tự 12 cột bắt buộc:
-        # Tên Phim | Tên Gốc | Tập | Link Video | Ảnh bìa | Điểm IMDb | Năm | Quốc Gia | Đạo Diễn | Thông Tin | Tập hiện tại | Thể Loại
         if index == 0:
-            row = [title, original_title, ep_num, ep_url, poster_url, imdb, year, country_str, director_str, status_str, episode_current_str, ""]
+            row = [title, original_title, ep_num, ep_url, banner_url, imdb, year, country_str, director_str, status_str, episode_current_str, "", poster_url]
         else:
-            # Các tập sau: Bỏ trống metadata (12 cột)
-            row = ["", "", ep_num, ep_url, "", "", "", "", "", "", "", ""]
+            row = ["", "", ep_num, ep_url, "", "", "", "", "", "", "", "", ""]
 
         rows.append("\t".join(row))
 
@@ -1484,7 +1511,7 @@ async def crawl_movie_api(request: Optional[CrawlRequest] = None, url: Optional[
     """
     API Cào dữ liệu Phim Đa Luồng (Bất đồng bộ asyncio.gather / httpx):
     - Nhận vào URL Phim lẻ HOẶC URL Cả Trang Danh Sách.
-    - Xuất ra chuỗi TSV duy nhất nối dữ liệu của TẤT CẢ các phim cào được chuẩn 12 cột.
+    - Xuất ra chuỗi TSV duy nhất cho tất cả các phim cào được.
     """
     target_url = (request.url if request else url) or ""
     target_url = target_url.strip()
@@ -1534,9 +1561,7 @@ async def crawl_movie_api(request: Optional[CrawlRequest] = None, url: Optional[
         if not successful_movies:
             raise HTTPException(status_code=404, detail="Tất cả các phim trong danh sách đều không cào được dữ liệu!")
 
-        # Chuẩn bị Header TSV 12 cột theo thứ tự bắt buộc:
-        # Tên Phim | Tên Gốc | Tập | Link Video | Ảnh bìa | Điểm IMDb | Năm | Quốc Gia | Đạo Diễn | Thông Tin | Tập hiện tại | Thể Loại
-        tsv_headers = ["Tên Phim", "Tên Gốc", "Tập", "Link Video", "Ảnh bìa", "Điểm IMDb", "Năm", "Quốc Gia", "Đạo Diễn", "Thông Tin", "Tập hiện tại", "Thể Loại"]
+        tsv_headers = ["Tên Phim", "Tên Gốc", "Tập", "Link Video", "Ảnh bìa", "Điểm IMDb", "Năm", "Quốc Gia", "Đạo Diễn", "Thông Tin", "Tập hiện tại", "Thể Loại", "Poster"]
         all_tsv_lines = ["\t".join(tsv_headers)]
 
         for m_data in successful_movies:

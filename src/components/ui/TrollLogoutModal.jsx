@@ -81,11 +81,13 @@ const TrollLogoutModal = ({ isOpen, onClose, onConfirmLogout }) => {
   return (
     <div
       className="fixed inset-0 z-[9999] bg-black/90 backdrop-blur-md flex items-center justify-center p-4 animate-fadeIn select-none"
-      onClick={(e) => e.stopPropagation()}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (e.target === e.currentTarget) onClose?.();
+      }}
     >
       <div
         className="bg-white text-black max-w-md w-full p-6 sm:p-8 rounded-3xl shadow-[0_25px_70px_rgba(0,0,0,0.8)] text-center space-y-6 animate-scaleUp border border-gray-100"
-        onClick={(e) => e.stopPropagation()}
       >
         {isConfirmed ? (
           /* Custom In-Modal Confirmation Screen (Replaces native browser alert) - Image 2: Shin */

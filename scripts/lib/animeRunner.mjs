@@ -34,8 +34,13 @@ export async function runAnimeSync({ store, source, malLookup = null, start = 1,
         job.failures = job.failures.filter(f => f.slug !== slug);
         await save(); log(`[FILTER] ${slug}`); return;
       }
+      let gallery;
+      try { gallery = await source.gallery?.(slug); }
+      catch (error) {
+        if (!(error instanceof SourceError) || error.blocked) throw error;
+      }
       let movie;
-      try { movie = normalizePhimApiMovie(detail); }
+      try { movie = normalizePhimApiMovie({ ...detail, gallery }); }
       catch { throw new SourceError('Malformed movie metadata', { retryable: true }); }
       if (malLookup) {
         const malResult = await malLookup.lookupGenres(movie).catch(() => null);

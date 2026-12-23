@@ -21,6 +21,15 @@ const noop = () => {};
 function detail(slug = 'anime-one', count = 2) {
   return { status: true, movie: { slug, name: 'Anime ' + slug, origin_name: 'Original ' + slug, type: 'hoathinh', year: 2026, country: [{ slug: 'nhat-ban', name: 'Nhật Bản' }], director: ['Director'], status: 'ongoing', episode_current: 'Tập ' + count, category: [{ name: 'Anime' }], poster_url: 'poster.jpg', thumb_url: 'banner.jpg', content: '<p>Story</p>', quality: 'HD', imdb: { vote_average: 8.2 }, modified: { time: '2026-01-01T00:00:00Z' } }, episodes: [{ server_data: Array.from({ length: count }, (_, i) => ({ name: String(i + 1), link_m3u8: 'https://v7.kkphimplayer7.com/test/' + slug + '/' + (i + 1) + '.m3u8' })) }] };
 }
+function gallery(slug = 'anime-one') {
+  return { success: true, data: { slug, images: [
+    { type: 'poster', width: 600, height: 900, file_path: '/poster.jpg' },
+    { type: 'backdrop', width: 600, height: 900, file_path: '/portrait.jpg' },
+    { type: 'backdrop', width: 1920, height: 1080, file_path: '//unrelated.example/image.jpg' },
+    { type: 'backdrop', width: 1920, height: 1080, file_path: '/landscape.jpg' },
+    { type: 'backdrop', width: 1920, height: 1080, file_path: '/another.jpg' },
+  ] } };
+}
 function fixtureSource({ details = {}, pages = { 1: ['anime-one', 'anime-two'], 2: ['anime-one'] } } = {}) {
   const calls = { pages: [], details: [] };
   return {
@@ -96,6 +105,46 @@ test('two unchanged runs do not create movies, duplicate episodes, or touch movi
   assert.equal(job.stats.skip, 2);
   assert.deepEqual([...db.data.entries()].filter(([p]) => p.startsWith('movies/')), before);
   assert.equal(db.movieWrites, writes);
+});
+test('crawler saves a verified horizontal cover, repairs duplicated posters and protects custom artwork', async () => {
+  const raw = detail();
+  raw.movie.thumb_url = raw.movie.poster_url;
+  const withoutGallery = normalizePhimApiMovie(raw);
+  assert.equal(withoutGallery.banner, '');
+  assert.equal(normalizePhimApiMovie({ ...raw, gallery: gallery('other-anime') }).banner, '');
+  const legacy = { ...planImport(null, withoutGallery).data, banner: withoutGallery.poster };
+  const db = new MemoryFirestore({ 'movies/kkphim-anime-one': legacy });
+  const source = createSource({ sleep: noop, fetchImpl: async url => {
+    if (url.includes('/danh-sach/')) return response(200, { status: 'success', data: { items: [{ slug: 'anime-one' }] } });
+    if (url === 'https://phimapi.com/v1/api/phim/anime-one/images') return response(200, gallery());
+    assert.equal(url, 'https://phimapi.com/phim/anime-one');
+    return response(200, clone(raw));
+  } });
+  await run(db, source, { end: 1 });
+  const saved = db.data.get('movies/kkphim-anime-one');
+  assert.equal(saved.poster, legacy.poster);
+  assert.equal(saved.banner, 'https://image.tmdb.org/t/p/w1280/landscape.jpg');
+  assert.equal(planImport(saved, withoutGallery).action, 'skip');
+  assert.equal(planImport(saved, normalizePhimApiMovie({ ...raw, gallery: gallery() })).action, 'skip');
+  const edited = { ...legacy, banner: 'https://admin.example/custom.jpg' };
+  assert.equal(planImport(edited, saved).action, 'skip');
+});
+
+test('optional gallery failure keeps the movie but a gallery cooldown pauses crawler requests', async () => {
+  for (const status of [404, 429]) {
+    const db = new MemoryFirestore();
+    const source = createSource({ sleep: noop, fetchImpl: async url => {
+      if (url.includes('/danh-sach/')) return response(200, { status: 'success', data: { items: [{ slug: 'anime-one' }] } });
+      return url.endsWith('/images') ? response(status, null, status === 429 ? '60' : null) : response(200, detail());
+    } });
+    if (status === 429) {
+      await assert.rejects(run(db, source, { end: 1 }), error => error.blocked && error.status === 429);
+      assert.equal(db.movieWrites, 0);
+    } else {
+      assert.equal((await run(db, source, { end: 1 })).stats.new, 1);
+      assert.equal(db.data.get('movies/kkphim-anime-one').banner, 'https://phimimg.com/banner.jpg');
+    }
+  }
 });
 test('legacy migration keeps ID, createdAt, interactions, admin artwork and nonempty metadata', async () => {
   const incoming = normalizePhimApiMovie(detail());
@@ -258,11 +307,16 @@ test('manual browser fallback retains original list filters and preserves full e
   const urls = [];
   const result = await crawlManualUrl('https://www.kkphim1.com/danh-sach/hoat-hinh?country=nhat-ban&sort_field=modified.time&sort_type=desc&page=3', async url => {
     urls.push(url);
-    return response(200, url.includes('/danh-sach/') ? { data: { items: [{ slug: 'anime-one' }] } } : detail());
+    if (url.includes('/danh-sach/')) return response(200, { data: { items: [{ slug: 'anime-one' }] } });
+    return response(200, url.endsWith('/images') ? gallery() : detail());
   });
   assert.equal(new URL(urls[0]).searchParams.get('page'), '3');
   assert.equal(new URL(urls[0]).searchParams.get('country'), 'nhat-ban');
-  assert.equal(result.count, 1); assert.equal(parseTSV(result.tsv)[0].sourceSlug, 'anime-one');
+  const movie = parseTSV(result.tsv)[0];
+  assert.equal(result.count, 1);
+  assert.equal(movie.sourceSlug, 'anime-one');
+  assert.equal(movie.banner, 'https://image.tmdb.org/t/p/w1280/landscape.jpg');
+  assert.equal(movie.poster, 'https://phimimg.com/poster.jpg');
 });
 test('workflow is daily Vietnam time, read-only repository permission and one cross-branch concurrency group', async () => {
   const yaml = await readFile(new URL('../.github/workflows/daily-anime-crawler.yml', import.meta.url), 'utf8');

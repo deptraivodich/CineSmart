@@ -17,6 +17,24 @@ import { useAuth } from '../../contexts/AuthContext';
 import { formatVietnameseSentenceCase, generateSlug } from '../../utils/textUtils';
 import { isFeatureMovie } from '../../utils/movieFormat.js';
 import { uniqueMovies } from '../../utils/movieCatalogue.js';
+import komiBackdrop from '../../assets/komi-backdrop.png';
+import polarOppositesBackdrop from '../../assets/polar-opposites-backdrop.png';
+
+const FEATURED_MOVIE_IDS = [
+  '6QvRvcGR4O3sRDTKumdE', // Cậu và tớ là hai thái cực đối lập (phần 1)
+  'oNfc3QCnG0jBN85Nmw0l', // Komi không thể giao tiếp
+  'kkphim-bong-den-trong-tim-phan-1', // Boku no kokoro no yabai yatsu (phần 1)
+  'GCV4CMufipbyhtsAkiuE', // Chú thuật hồi chiến (phần 3)
+  'kkphim-frieren-phap-su-tien-tang-phan-1', // Frieren: pháp sư tiễn táng (phần 1)
+];
+
+const FEATURED_MOVIE_OVERRIDES = {
+  '6QvRvcGR4O3sRDTKumdE': {
+    backdrop: polarOppositesBackdrop,
+    title: 'Cậu và tớ là 2 thái cực đối lập',
+  },
+  'oNfc3QCnG0jBN85Nmw0l': { backdrop: komiBackdrop },
+};
 
 const HomePage = () => {
   const [allMovies, setAllMovies] = useState([]);
@@ -212,28 +230,21 @@ const HomePage = () => {
 
   const animeHighlight = (animeVaultMovies.length > 0 ? animeVaultMovies[0] : validAllMovies[0]) || null;
 
-  // Hero Slider Movies (First 3 valid movies)
-  const heroMovies = useMemo(() => {
-    return validAllMovies.slice(0, 3);
-  }, [validAllMovies]);
+  const heroMovies = useMemo(() => getSectionMovies(FEATURED_MOVIE_IDS), [getSectionMovies]);
+  const activeHeroMovie = heroMovies[currentSlide] || heroMovies[0];
+  const heroOverrides = FEATURED_MOVIE_OVERRIDES[activeHeroMovie?.id];
+  const heroImage = heroOverrides?.backdrop || activeHeroMovie?.banner || activeHeroMovie?.poster;
 
   // Auto-play hero slider
   useEffect(() => {
     if (heroMovies.length <= 1) return;
-    const interval = setInterval(() => {
+    const timer = setTimeout(() => {
       setCurrentSlide(prev => (prev + 1) % heroMovies.length);
     }, 6000);
-    return () => clearInterval(interval);
-  }, [heroMovies.length]);
+    return () => clearTimeout(timer);
+  }, [currentSlide, heroMovies.length]);
 
-  const activeHeroMovie = heroMovies[currentSlide] || heroMovies[0] || validAllMovies[0] || null;
-
-  // Watch history for carousel: maximum 10 items, oldest on the left (idx 0), newest on the right
-  const carouselHistory = useMemo(() => {
-    if (!userHistory || userHistory.length === 0) return [];
-    const latest10 = userHistory.slice(0, 10);
-    return [...latest10].reverse();
-  }, [userHistory]);
+  const carouselHistory = userHistory.slice(0, 10);
 
   const updateHistoryEdges = useCallback(() => {
     const row = historyRowRef.current;
@@ -271,28 +282,31 @@ const HomePage = () => {
           </div>
         </div>
       ) : activeHeroMovie ? (
-        <div className="relative w-full min-h-[560px] sm:min-h-[620px] md:min-h-[680px] flex items-end overflow-hidden">
-
-          {/* Background Image with Smooth Fade */}
-          <div className="absolute inset-0">
-            <img
-              src={activeHeroMovie?.banner || activeHeroMovie?.poster || 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=1200'}
-              alt={activeHeroMovie?.title || 'Banner'}
-              className="w-full h-full object-cover object-center scale-105 transition-all duration-1000 ease-out"
-            />
-            {/* Multi-layered Gradients for readability */}
-            <div className="absolute inset-0 bg-gradient-to-t from-background via-background/60 to-transparent"></div>
-            <div className="absolute inset-0 bg-gradient-to-r from-background/95 via-background/50 to-transparent"></div>
-          </div>
-
-          {/* Hero Content Overlay with pt-28 to safely clear the fixed top navbar */}
-          <div className="relative w-full max-w-7xl mx-auto px-4 md:px-12 pt-28 pb-14 md:pb-20 z-10">
-            <div className="max-w-2xl lg:max-w-3xl space-y-4">
+        <div className="relative isolate flex min-h-[540px] w-full items-end overflow-hidden bg-background pt-[calc(4.5rem_+_37vw)] md:min-h-[min(100svh,clamp(38rem,53vw,48rem))] md:pt-28">
+          {heroImage && (
+            <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 top-[4.5rem] -z-10">
+              <div
+                className="absolute inset-0 scale-110 bg-cover bg-center opacity-30 blur-3xl"
+                style={{ backgroundImage: `url("${heroImage}")` }}
+              />
+              <div className="absolute right-0 top-0 aspect-video w-full md:h-full md:w-auto md:max-w-full">
+                <img
+                  src={heroImage}
+                  alt=""
+                  className="h-full w-full object-contain object-top [mask-image:linear-gradient(to_bottom,black_58%,transparent)] md:object-right-top md:[mask-image:linear-gradient(to_right,transparent,black_28%)]"
+                />
+              </div>
+              <div className="absolute inset-0 bg-gradient-to-t from-background via-background/45 to-transparent" />
+              <div className="absolute inset-0 hidden bg-gradient-to-r from-background via-background/55 to-transparent md:block" />
+            </div>
+          )}
+          <div className="relative mx-auto w-full max-w-7xl px-4 pb-12 md:px-12 md:pb-20">
+            <div className="max-w-2xl space-y-4 lg:max-w-3xl">
 
               {/* Badges */}
               <div className="flex flex-wrap items-center gap-2">
                 <span className="px-2.5 py-1 rounded-md bg-neon-red text-white text-xs font-black uppercase tracking-wider shadow-neon-red">
-                  Hot Tuần Này
+                  Phim nổi bật
                 </span>
                 <span className="px-2.5 py-1 rounded-md bg-amber-400/20 text-amber-300 border border-amber-400/30 text-xs font-bold flex items-center gap-1">
                   ★ {activeHeroMovie?.imdb || '8.5'} IMDb
@@ -306,8 +320,8 @@ const HomePage = () => {
               </div>
 
               {/* Movie Title in Proper Sentence Case with generous line-height for Vietnamese accents */}
-              <h1 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-black text-white leading-[1.5] sm:leading-[1.45] md:leading-[1.45] lg:leading-[1.45] drop-shadow-2xl font-display tracking-normal break-words">
-                {formatVietnameseSentenceCase(activeHeroMovie?.title || 'Phim mới')}
+              <h1 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-black text-white leading-[1.5] sm:leading-[1.45] md:leading-[1.45] lg:leading-[1.45] drop-shadow-2xl font-display tracking-normal break-words text-balance">
+                {heroOverrides?.title || formatVietnameseSentenceCase(activeHeroMovie.title)}
               </h1>
 
               {activeHeroMovie?.originalTitle && (
@@ -320,9 +334,10 @@ const HomePage = () => {
               <p className="text-xs sm:text-sm text-gray-300 line-clamp-2 sm:line-clamp-3 leading-relaxed drop-shadow-sm max-w-xl">
                 {activeHeroMovie?.description || 'Khám phá thế giới điện ảnh và anime đỉnh cao chất lượng 4K mượt mà.'}
               </p>
+            </div>
 
-              {/* CTA Buttons */}
-              <div className="flex flex-wrap items-center gap-3 pt-2">
+            <div className="mt-6 flex flex-col-reverse items-start gap-3 md:flex-row md:items-center md:justify-between">
+              <div className="flex flex-wrap items-center gap-3">
                 {activeHeroMovie?.id && (
                   <Link
                     to={`/movie/${generateSlug(activeHeroMovie.title) || activeHeroMovie.id}/tap-1`}
@@ -344,27 +359,24 @@ const HomePage = () => {
                 )}
               </div>
 
+              {heroMovies.length > 1 && (
+                <div className="flex items-center gap-2 self-center md:self-auto">
+                  {heroMovies.map((movie, idx) => (
+                    <button
+                      key={movie.id}
+                      type="button"
+                      onClick={() => setCurrentSlide(idx)}
+                      className="flex h-7 min-w-6 items-center justify-center rounded-full"
+                      aria-label={`Hiện phim ${FEATURED_MOVIE_OVERRIDES[movie.id]?.title || movie.title}`}
+                      aria-current={movie === activeHeroMovie ? 'true' : undefined}
+                    >
+                      <span className={`h-1.5 rounded-full transition-all duration-300 ${movie === activeHeroMovie ? 'w-8 bg-amber-400 shadow-[0_0_10px_#f59e0b]' : 'w-2 bg-white/40'}`} />
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
-
-          {/* Hero Slider Dots */}
-          {heroMovies.length > 1 && (
-            <div className="absolute bottom-6 right-6 md:right-12 z-20 flex items-center space-x-2">
-              {heroMovies.map((_, idx) => {
-                const dotKey = `hero-dot-${idx}`;
-                return (
-                  <button
-                    key={dotKey}
-                    onClick={() => setCurrentSlide(idx)}
-                    className={`h-1.5 rounded-full transition-all duration-300 cursor-pointer ${currentSlide === idx ? 'w-8 bg-amber-400 shadow-[0_0_10px_#f59e0b]' : 'w-2 bg-white/30 hover:bg-white/60'
-                      }`}
-                    aria-label={`Slide ${idx + 1}`}
-                  />
-                );
-              })}
-            </div>
-          )}
-
         </div>
       ) : (
         /* Empty Fallback Hero */
@@ -555,7 +567,7 @@ const HomePage = () => {
               </button>
             </div>
 
-            {/* Trượt ngang tối đa 10 phim: cũ nhất bên trái (idx 0), mới nhất bên phải (idx length-1) */}
+            {/* Tối đa 10 phim, từ mới nhất đến cũ nhất. */}
             <div className="relative isolate -my-8">
               {(historyEdges.left || historyEdges.right) && [
                 { side: 'left', direction: -1, label: 'Tua lùi', Icon: RiArrowLeftSLine },

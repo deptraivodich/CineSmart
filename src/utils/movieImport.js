@@ -1,5 +1,7 @@
 import { mapGenresToMal, isMalGenreList } from './malGenres.js';
 
+const PHIM_API_BACKDROP_BASE = 'https://image.tmdb.org/t/p/w1280';
+
 // Shared policy for Magic Import and the browser-independent cloud worker.
 const text = v => String(v ?? '').trim().replace(/\s+/g, ' ');
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -176,7 +178,10 @@ export function planImport(existing, incoming, now = new Date().toISOString()) {
   for (const key of MOVIE_FIELDS) {
     if (['sourceSlug', 'sourceUpdatedAt', 'servers'].includes(key) || !present(incoming[key]) || same(existing[key], incoming[key])) continue;
     const migrateLegacyGenres = ['genres', 'category'].includes(key) && baseline[key] === undefined && !existingHasValidMalGenres;
-    const canUpdate = !present(existing[key]) || migrateLegacyGenres || (mutable.includes(key) && (same(existing[key], baseline[key]) || (!existing.sourceSync && ['status', 'episodeCurrent', 'episodesStatus'].includes(key))));
+    const replacePosterCover = key === 'banner' && incoming.sourceSlug && existing.banner === existing.poster
+      && incoming.banner !== incoming.poster && typeof incoming.banner === 'string'
+      && incoming.banner.startsWith(PHIM_API_BACKDROP_BASE + '/');
+    const canUpdate = !present(existing[key]) || replacePosterCover || migrateLegacyGenres || (mutable.includes(key) && (same(existing[key], baseline[key]) || (!existing.sourceSync && ['status', 'episodeCurrent', 'episodesStatus'].includes(key))));
     if (canUpdate) patch[key] = incoming[key];
   }
   if (mergedServers.length && !same(existing.servers || [], mergedServers)) {
@@ -204,10 +209,27 @@ export function isJapaneseAnimation(movie) {
 export function isSupportedAnimation(movie) {
   return movie?.type === 'hoathinh' && Array.isArray(movie.country) && movie.country.some(c => ['nhat-ban', 'trung-quoc'].includes(c?.slug));
 }
+
+export function phimApiImagesPath(slug) {
+  sourceMovieId(slug);
+  return `/v1/api/phim/${slug}/images`;
+}
+
+function selectPhimApiBackdrop(gallery, slug) {
+  if (gallery?.success !== true || gallery.data?.slug !== slug || !Array.isArray(gallery.data.images)) return '';
+  const backdrop = gallery.data.images.find(image => image?.type === 'backdrop'
+    && Number.isFinite(image.width) && Number.isFinite(image.height) && image.width > image.height && image.height > 0
+    && typeof image.file_path === 'string' && /^\/[a-z0-9_-]+\.(?:jpe?g|png|webp)$/i.test(image.file_path));
+  return backdrop ? PHIM_API_BACKDROP_BASE + backdrop.file_path : '';
+}
+
 export function normalizePhimApiMovie(data) {
   if (data?.status !== true || !data.movie?.name || !data.movie?.slug || !Array.isArray(data.episodes)) throw new Error('Invalid movie detail JSON');
   const m = data.movie;
   const image = v => !v ? '' : /^https?:\/\//i.test(v) ? v : `https://phimimg.com/${v.replace(/^\//, '')}`;
+  const poster = image(m.poster_url || m.thumb_url);
+  const thumb = image(m.thumb_url);
+  const banner = selectPhimApiBackdrop(data.gallery, m.slug) || (m.poster_url && thumb === poster ? '' : thumb);
   const servers = [];
   const serverIndex = new Map();
   for (let sIdx = 0; sIdx < data.episodes.length; sIdx++) {
@@ -229,7 +251,7 @@ export function normalizePhimApiMovie(data) {
   const episodes = primaryServer ? primaryServer.episodes : [];
   const genres = mapGenresToMal(m.category || []), title = text(m.name);
   const hasMultipleOrNamedAudio = servers.length > 1 || (servers.length === 1 && ['Lồng Tiếng', 'Thuyết Minh'].includes(servers[0].name));
-  return { title: title.charAt(0).toUpperCase() + title.slice(1).toLowerCase(), originalTitle: text(m.origin_name), poster: image(m.poster_url || m.thumb_url), banner: image(m.thumb_url || m.poster_url), imdb: text(m.imdb?.vote_average || m.tmdb?.vote_average), year: text(m.year), country: names(m.country), director: names(m.director), genres, category: genres.join(', '), description: text(m.content).replace(/<[^>]*>/g, '').replace(/\s+/g, ' '), duration: text(m.time), totalEpisodes: text(m.episode_total), quality: text(m.quality), ageRating: text(m.age_rating), episodes, ...(hasMultipleOrNamedAudio ? { servers } : {}), episodesCount: `${episodes.length} Tập`, status: ['completed', 'ongoing', 'trailer'].includes(m.status) ? m.status : '', episodeCurrent: text(m.episode_current), episodesStatus: text(m.episode_current), m3u8Url: episodes[0]?.url || '', sourceSlug: m.slug, sourceUpdatedAt: text(m.modified?.time) };
+  return { title: title.charAt(0).toUpperCase() + title.slice(1).toLowerCase(), originalTitle: text(m.origin_name), poster, banner, imdb: text(m.imdb?.vote_average || m.tmdb?.vote_average), year: text(m.year), country: names(m.country), director: names(m.director), genres, category: genres.join(', '), description: text(m.content).replace(/<[^>]*>/g, '').replace(/\s+/g, ' '), duration: text(m.time), totalEpisodes: text(m.episode_total), quality: text(m.quality), ageRating: text(m.age_rating), episodes, ...(hasMultipleOrNamedAudio ? { servers } : {}), episodesCount: `${episodes.length} Tập`, status: ['completed', 'ongoing', 'trailer'].includes(m.status) ? m.status : '', episodeCurrent: text(m.episode_current), episodesStatus: text(m.episode_current), m3u8Url: episodes[0]?.url || '', sourceSlug: m.slug, sourceUpdatedAt: text(m.modified?.time) };
 }
 export function movieToTSV(movie) {
   const fields = [...MOVIE_FIELDS.filter(k => k !== 'servers'), 'episode', 'videoUrl'];

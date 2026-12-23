@@ -1,6 +1,6 @@
 import { URLSearchParams } from 'node:url';
 import { normalizePhimApiMovie, findMovie } from '../src/utils/movieImport.js';
-import { crawlManualUrl } from '../src/services/phimApiImport.js';
+import { crawlManualUrl, fetchPhimApiDetail } from '../src/services/phimApiImport.js';
 import { generateSlug } from '../src/utils/slugUtils.js';
 
 export async function crawlAdminMovies(body, fetchImpl = fetch) {
@@ -10,11 +10,12 @@ export async function crawlAdminMovies(body, fetchImpl = fetch) {
     if (target.origin !== 'https://phimapi.com') throw new Error('Nguồn phim không hợp lệ.');
     return fetchImpl(url, { ...options, redirect: 'error', signal: AbortSignal.any([deadline, options.signal].filter(Boolean)) });
   };
-  const sourceJson = async path => {
-    const response = await sourceFetch('https://phimapi.com' + path, { signal: AbortSignal.timeout(15000) });
+  const sourceJson = async (path, timeoutMs = 15000) => {
+    const response = await sourceFetch('https://phimapi.com' + path, { signal: AbortSignal.timeout(timeoutMs) });
     if (!response.ok) throw new Error(`PhimAPI HTTP ${response.status}`);
     return response.json();
   };
+  const loadMovie = async slug => normalizePhimApiMovie(await fetchPhimApiDetail(slug, sourceJson));
   if (body.operation === 'search') {
     if (typeof body.keyword !== 'string' || body.keyword.trim().length < 2 || body.keyword.length > 100 || !Number.isSafeInteger(body.page) || body.page < 1 || body.page > 1000) throw new Error('Invalid search');
     const query = new URLSearchParams({ keyword: body.keyword.trim(), page: String(body.page), limit: '20' });
@@ -30,11 +31,7 @@ export async function crawlAdminMovies(body, fetchImpl = fetch) {
   }
   if (body.operation === 'selected') {
     if (!Array.isArray(body.slugs) || body.slugs.length < 1 || body.slugs.length > 5 || new Set(body.slugs).size !== body.slugs.length || body.slugs.some(slug => typeof slug !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) || slug.length > 180)) throw new Error('Invalid selection');
-    const movies = await Promise.all(body.slugs.map(async slug => {
-      const movie = normalizePhimApiMovie(await sourceJson('/phim/' + slug));
-      if (movie.sourceSlug !== slug) throw new Error('Source identity mismatch');
-      return movie;
-    }));
+    const movies = await Promise.all(body.slugs.map(loadMovie));
     return { movies };
   }
   if (body.operation === 'url') {
@@ -55,7 +52,7 @@ export async function crawlAdminMovies(body, fetchImpl = fetch) {
     try {
       let incoming;
       try {
-        incoming = normalizePhimApiMovie(await sourceJson('/phim/' + slug));
+        incoming = await loadMovie(slug);
         if (!findMovie([movie], incoming)) throw new Error('Source identity mismatch');
       } catch (error) {
         if (movie.sourceSlug) throw error;
@@ -63,7 +60,7 @@ export async function crawlAdminMovies(body, fetchImpl = fetch) {
         const candidates = (search.data?.items || []).map(item => normalizePhimApiMovie({ status: true, movie: item, episodes: [] }));
         const match = findMovie(candidates, movie);
         if (!match) throw new Error('No exact source match');
-        incoming = normalizePhimApiMovie(await sourceJson('/phim/' + match.sourceSlug));
+        incoming = await loadMovie(match.sourceSlug);
         if (!findMovie([movie], incoming)) throw new Error('Source identity mismatch');
       }
       return { id: movie.id, incoming };

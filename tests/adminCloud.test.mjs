@@ -36,22 +36,30 @@ test('Admin API restricts methods', async () => {
 });
 
 test('Admin crawler bounds batch requests and only contacts the fixed PhimAPI origin', async () => {
-  let calls = 0;
+  const calls = [];
   const fetchImpl = async url => {
-    calls++;
-    assert.equal(url, 'https://phimapi.com/phim/anime-one');
+    calls.push(url);
+    if (url.endsWith('/images')) return { ok: true, async json() {
+      return { success: true, data: { slug: 'anime-one', images: [
+        { type: 'backdrop', width: 1920, height: 1080, file_path: '/wide.jpg' },
+      ] } };
+    } };
     return { ok: true, async json() {
-      return { status: true, movie: { slug: 'anime-one', name: 'Anime One', country: [], category: [] }, episodes: [] };
+      return { status: true, movie: { slug: 'anime-one', name: 'Anime One', poster_url: 'portrait.jpg', country: [], category: [] }, episodes: [] };
     } };
   };
   await assert.rejects(crawlAdminMovies({ operation: 'batch', movies: Array(6).fill({ id: 'one' }) }, fetchImpl));
   await assert.rejects(crawlAdminMovies({ operation: 'batch', movies: [{ id: '../bad' }] }, fetchImpl));
   const invalid = await crawlAdminMovies({ operation: 'batch', movies: [{ id: 'one', sourceSlug: 'https://internal.invalid' }] }, fetchImpl);
-  assert.equal(calls, 0);
+  assert.equal(calls.length, 0);
   assert.ok(invalid.movies[0].error);
   const valid = await crawlAdminMovies({ operation: 'batch', movies: [{ id: 'one', sourceSlug: 'anime-one' }] }, fetchImpl);
-  assert.equal(calls, 1);
+  assert.deepEqual(calls, ['https://phimapi.com/phim/anime-one', 'https://phimapi.com/v1/api/phim/anime-one/images']);
   assert.equal(valid.movies[0].incoming.sourceSlug, 'anime-one');
+  assert.equal(valid.movies[0].incoming.banner, 'https://image.tmdb.org/t/p/w1280/wide.jpg');
+  assert.equal(valid.movies[0].incoming.poster, 'https://phimimg.com/portrait.jpg');
+  const selected = await crawlAdminMovies({ operation: 'selected', slugs: ['anime-one'] }, fetchImpl);
+  assert.equal(selected.movies[0].banner, valid.movies[0].incoming.banner);
 });
 
 test('Cloud sync preserves deterministic IDs over retries and skips demo records', () => {

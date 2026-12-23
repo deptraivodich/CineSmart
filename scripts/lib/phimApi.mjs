@@ -1,3 +1,5 @@
+import { phimApiImagesPath } from '../../src/utils/movieImport.js';
+
 export class SourceError extends Error {
   constructor(message, { retryable = false, blocked = false, retryAt = 0, status = 0, providerCode = '', requestId = '' } = {}) {
     super(message);
@@ -20,14 +22,14 @@ export function detailUrl(slug) {
   return `https://phimapi.com/phim/${slug}`;
 }
 export function createSource({ fetchImpl = fetch, sleep = ms => new Promise(r => setTimeout(r, ms)), timeoutMs = 15000, delayMs = 750, now = Date.now, onPage = () => {} } = {}) {
-  async function json(url) {
-    for (let attempt = 0; attempt < 3; attempt++) {
+  async function json(url, { attempts = 3, requestTimeout = timeoutMs } = {}) {
+    for (let attempt = 0; attempt < attempts; attempt++) {
       await sleep(delayMs);
       let response;
       try {
-        response = await fetchImpl(url, { headers: { Accept: 'application/json', 'User-Agent': 'CineSmart-Metadata-Sync/1.0' }, signal: AbortSignal.timeout(timeoutMs), redirect: 'manual' });
+        response = await fetchImpl(url, { headers: { Accept: 'application/json', 'User-Agent': 'CineSmart-Metadata-Sync/1.0' }, signal: AbortSignal.timeout(requestTimeout), redirect: 'manual' });
       } catch {
-        if (attempt === 2) throw new SourceError('Source network/timeout error after 3 attempts', { retryable: true });
+        if (attempt === attempts - 1) throw new SourceError(`Source network/timeout error after ${attempts} request(s)`, { retryable: true });
         await sleep(1000 * 2 ** attempt); continue;
       }
       if ([401, 403, 451].includes(response.status)) {
@@ -47,7 +49,7 @@ export function createSource({ fetchImpl = fetch, sleep = ms => new Promise(r =>
         }
         // Never ignore a long Retry-After: defer to a later workflow instead.
         if (seconds > 30) throw new SourceError('Source requested a cooldown; resume after Retry-After', { blocked: true, retryable: true, retryAt: now() + seconds * 1000, status: response.status });
-        if (attempt === 2) throw new SourceError(`Source HTTP ${response.status} after 3 attempts`, {
+        if (attempt === attempts - 1) throw new SourceError(`Source HTTP ${response.status} after ${attempts} request(s)`, {
           retryable: true, blocked: response.status === 429 || seconds > 0,
           retryAt: response.status === 429 ? now() + Math.max(30, seconds || 0) * 1000 : seconds > 0 ? now() + seconds * 1000 : 0,
           status: response.status,
@@ -82,5 +84,6 @@ export function createSource({ fetchImpl = fetch, sleep = ms => new Promise(r =>
       return result;
     },
     detail: slug => json(detailUrl(slug)),
+    gallery: slug => json('https://phimapi.com' + phimApiImagesPath(slug), { attempts: 1, requestTimeout: Math.min(timeoutMs, 5000) }),
   };
 }
