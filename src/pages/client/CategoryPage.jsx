@@ -4,7 +4,7 @@ import MovieCard from '../../components/ui/MovieCard';
 import { getMovies } from '../../services/movieService';
 import { ANIME_GENRES, ANIME_SEASONS } from '../../components/common/Navbar';
 import { getGenreDescription } from '../../utils/malGenres';
-import { isFeatureMovie, matchesMovieVersion, MOVIE_VERSIONS } from '../../utils/movieFormat';
+import { getMovieGenres, isFeatureMovie, matchesMovieVersion, MOVIE_VERSIONS } from '../../utils/movieFormat';
 import { formatVietnameseSentenceCase } from '../../utils/textUtils';
 
 /**
@@ -107,6 +107,7 @@ const CategoryPage = () => {
         setIsLoading(false);
       }
     };
+    window.scrollTo(0, 0);
     fetchAll();
   }, []);
 
@@ -148,16 +149,6 @@ const CategoryPage = () => {
   // Select all anime genres
   const selectAllGenres = () => {
     updateGenreParams([...ANIME_GENRES]);
-  };
-
-  // Helper to extract genres array from movie
-  const getMovieGenres = (movie) => {
-    if (Array.isArray(movie?.genres)) return movie.genres.filter(Boolean);
-    if (typeof movie?.category === 'string' && movie.category.trim()) {
-      return movie.category.split(',').map(s => s.trim()).filter(Boolean);
-    }
-    if (Array.isArray(movie?.category)) return movie.category.filter(Boolean);
-    return [];
   };
 
   const hasAnySeasonData = useMemo(

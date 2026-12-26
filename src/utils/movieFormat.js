@@ -54,6 +54,13 @@ export function withMovieFormat(movie) {
   return { ...enriched, format: 'Movie', genres: tags, category: tags.join(', ') };
 }
 
+export function getMovieGenres(movie) {
+  const genres = movie?.genres || movie?.category;
+  const tags = typeof genres === 'string' ? genres.split(',') : genres;
+  if (!Array.isArray(tags)) return [];
+  return [...new Set(tags.filter(tag => typeof tag === 'string').map(tag => tag.trim()).filter(Boolean))];
+}
+
 export function getRelatedMovies(allMovies, currentMovie, limit = 10) {
   if (!currentMovie || !Array.isArray(allMovies) || allMovies.length === 0) return [];
   const currentId = String(currentMovie.id);

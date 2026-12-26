@@ -8,7 +8,7 @@ import MovieComments from '../../components/ui/MovieComments';
 import EpisodeSelector from '../../components/ui/EpisodeSelector';
 import RelatedMoviesSidebar from '../../components/ui/RelatedMoviesSidebar';
 import { formatVietnameseSentenceCase, extractCleanEpisodeNumber, formatEpisodeTitle, deduplicateEpisodes } from '../../utils/textUtils';
-import { isFeatureMovie, getRelatedMovies } from '../../utils/movieFormat.js';
+import { isFeatureMovie, getMovieGenres, getRelatedMovies } from '../../utils/movieFormat.js';
 import { generateSlug } from '../../utils/slugUtils';
 
 // Fallback template when fetching detail
@@ -189,7 +189,6 @@ const DetailFilm = () => {
     badge = 'Vietsub + Thuyết Minh',
     director = 'Đang cập nhật',
     country = 'Nhật Bản',
-    genres = ['Hành động', 'Viễn tưởng'],
     description = 'Tóm tắt nội dung phim đang được cập nhật.',
     episodes = []
   } = movieDetail;
@@ -298,15 +297,15 @@ const DetailFilm = () => {
 
                 {/* Genres Tags */}
                 <div className="flex flex-wrap items-center justify-center md:justify-start gap-2 pt-1">
-                  {Array.isArray(genres) ? genres.map((g, idx) => (
-                    <span key={idx} className="px-3 py-1 rounded-full bg-surface-card text-xs text-gray-300 border border-glass-border">
-                      {g}
-                    </span>
-                  )) : (
-                    <span className="px-3 py-1 rounded-full bg-surface-card text-xs text-gray-300 border border-glass-border">
-                      {genres}
-                    </span>
-                  )}
+                  {getMovieGenres(movieDetail).map(genre => (
+                    <Link
+                      key={genre}
+                      to={`/the-loai?genres=${encodeURIComponent(genre)}`}
+                      className="px-3 py-1 rounded-full bg-surface-card text-xs text-gray-300 border border-glass-border transition-colors hover:border-amber-400 hover:text-amber-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400"
+                    >
+                      {genre}
+                    </Link>
+                  ))}
                 </div>
 
                 {/* Storyline Description */}
